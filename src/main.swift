@@ -46,15 +46,15 @@ func focused(_ pid: pid_t) -> AXUIElement? {
     let element = item as! AXUIElement
     AXUIElementSetMessagingTimeout(element,0.12)
     let role = attribute(element,"AXRole") as? String
-    guard role == "AXTextArea" || role == "AXTextField",
+    guard role == "AXTextArea" || role == "AXTextField" || role == "AXComboBox",
         (attribute(element,"AXProtectedContent") as? Bool) != true,
         (attribute(element,"AXSubrole") as? String ?? "").lowercased().contains("secure") == false,
-        writable(element,"AXSelectedText"), writable(element,"AXSelectedTextRange") else {return nil}
+        (role != "AXComboBox" || writable(element,"AXSelectedTextRange")) else {return nil}
     return element
 }
-func tailWord(_ text: String, truncated: Bool) -> String? {
-    guard text.last == " " else {return nil}
-    let body = text.dropLast()
+func tailWord(_ text: String, truncated: Bool, early: Bool = false) -> String? {
+    guard early || text.last == " " || text.last == "\u{00a0}" else {return nil}
+    let body = text.dropLast(early ? 0 : 1)
     let word = body.suffix(from: body.lastIndex(where: { $0.isWhitespace }).map {body.index(after:$0)} ?? body.startIndex)
     guard !(truncated && word.count == body.count), !word.isEmpty else {return nil}
     return String(word)
@@ -62,11 +62,35 @@ func tailWord(_ text: String, truncated: Bool) -> String? {
 final class FlipApp: NSObject, NSApplicationDelegate {
     let detector = Detector(source:try! String(contentsOf:Bundle.main.url(forResource:"Flip",withExtension:"js")!,encoding:.utf8))
     var item: NSStatusItem!
+    private let diagnosticDeadline = CommandLine.arguments.contains("--diagnose") ? Date().addingTimeInterval(900) : Date.distantPast
+    private func report(_ message:String) {
+        if Date() < diagnosticDeadline { FileHandle.standardOutput.write(Data((message+"\n").utf8)) }
+    }
     var monitor: Any?
     var pending: DispatchWorkItem?
     let toggle = NSMenuItem(title:"Автоисправление",action:#selector(change),keyEquivalent:"")
     private var notice: String?
-    let excluded = ["terminal","iterm","warp","xcode","code","jetbrains","1password","bitwarden","keepass","dashlane","passwords","keychain","alacritty","ghostty","wezterm","sublime","lastpass","protonpass","remoteDesktop".lowercased()]
+    private var permissionCheck: Timer?
+    private func waitForPermission() {
+        permissionCheck?.invalidate()
+        let deadline = Date().addingTimeInterval(180)
+        permissionCheck = Timer.scheduledTimer(withTimeInterval: 1.5, repeats:true) { [weak self] timer in
+            guard let self, self.monitor == nil, Date() < deadline else {
+                timer.invalidate()
+                return
+            }
+            if AXIsProcessTrusted() {
+                timer.invalidate()
+                self.notice = "Доступ получен. Включи автоисправление переключателем выше."
+                self.render()
+            }
+        }
+    }
+    let excluded = ["terminal","iterm","warp","xcode","vscode","jetbrains","1password","bitwarden","keepass","dashlane","passwords","keychain","alacritty","ghostty","wezterm","sublime","lastpass","protonpass","remoteDesktop".lowercased()]
+    func excludes(_ id: String) -> Bool {
+        let bundle = id.lowercased()
+        return excluded.contains(where: { bundle.contains($0) })
+    }
     private var window: NSWindow!
     private let control = NSSwitch()
     private var status: NSTextField!
@@ -76,8 +100,8 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         toggle.title = active ? "Выключить автоисправление" : "Включить автоисправление"
         toggle.image = menuSymbol(active ? "switch.2" : "wand.and.stars")
         status.stringValue = notice ?? (active
-            ? "Включено. После пробела Flip проверяет последнее слово и при замене переключает раскладку."
-            : "После пробела Flip проверяет последнее слово и при замене переключает раскладку.")
+            ? "Включено. Flip проверяет слово на 3-й и 4-й букве, затем по пробелу. При замене меняется и раскладка."
+            : "Flip проверяет слово на 3-й и 4-й букве, затем по пробелу. При замене меняется и раскладка.")
         drawIcon()
         item.button?.toolTip = active ? "Flip · включено" : "Flip · выключено"
     }
@@ -147,6 +171,16 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
         makePanel()
+        if CommandLine.arguments.contains("--show-access") {
+            if AXIsProcessTrusted() {
+                notice = "Доступ получен. Включи автоисправление переключателем выше."
+            } else {
+                notice = "Нет доступа. Добавь Flip в «Универсальный доступ» и включи режим снова."
+                waitForPermission()
+            }
+            render()
+            showPanel()
+        }
         if CommandLine.arguments.contains("--check-menu") {
             DispatchQueue.main.asyncAfter(deadline:.now()+1.0) { [weak self] in
                 guard let self, let w = self.item.button?.window else {return}
@@ -161,11 +195,12 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     @objc func help(){
         let a = NSAlert()
         a.messageText = "Flip 1.2 β"
-        a.informativeText = "После пробела Flip проверяет последнее слово в конце поля и переключает раскладку при уверенной замене. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. История не сохраняется. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
+        a.informativeText = "Flip проверяет 3–4 первые буквы слова в конце поля и переключает раскладку при уверенной замене. Если начало неоднозначно, повторяет проверку по пробелу. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. История не сохраняется. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
         NSApp.activate(ignoringOtherApps:true)
         a.runModal()
     }
     @objc func change(){
+        permissionCheck?.invalidate()
         defer { render() }
         if let m = monitor {
             NSEvent.removeMonitor(m)
@@ -175,7 +210,8 @@ final class FlipApp: NSObject, NSApplicationDelegate {
             return
         }
         guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
-            notice = "Разреши Flip «Универсальный доступ» в настройках macOS и включи автоисправление снова."
+            notice = "Нет доступа. Разреши Flip «Универсальный доступ» в настройках macOS и включи режим снова."
+            waitForPermission()
             showPanel()
             return
         }
@@ -187,20 +223,24 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     func onEvent(_ e: NSEvent) {
         pending?.cancel()
-        guard e.type == .keyDown, e.keyCode == 49, !e.isARepeat,
+        // Filter by physical key only. Never accumulate keystrokes or text.
+        let early = e.keyCode != 49
+        guard e.type == .keyDown, !e.isARepeat,
+              !early || (0...9).contains(e.keyCode) || (11...17).contains(e.keyCode) ||
+              (30...35).contains(e.keyCode) || (37...47).contains(e.keyCode) || e.keyCode == 50,
               e.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty,
               !IsSecureEventInputEnabled(),
               let app = NSWorkspace.shared.frontmostApplication,
               let id = app.bundleIdentifier?.lowercased(),
-              !excluded.contains(where:{id.contains($0)}) else {return}
+              !excludes(id) else {return}
         let pid = app.processIdentifier
         let layout = currentLayout()
         let stamp = e.timestamp
-        let job = DispatchWorkItem { [weak self] in self?.check(pid,layout,stamp) }
+        let job = DispatchWorkItem { [weak self] in self?.check(pid,layout,stamp,early) }
         pending = job
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.065,execute:job)
+        DispatchQueue.main.asyncAfter(deadline:.now() + (early ? 0.030 : 0.065),execute:job)
     }
-    func check(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval) {
+    func check(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool) {
         func stillIdle() -> Bool {
             let age = ProcessInfo.processInfo.systemUptime - stamp
             let last = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType:.keyDown)
@@ -208,43 +248,107 @@ final class FlipApp: NSObject, NSApplicationDelegate {
                             CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType:.rightMouseDown))
             return age >= 0 && age < 0.6 && last + 0.01 >= age && click >= age
         }
-        guard monitor != nil, stillIdle(), AXIsProcessTrusted() else { return }
-        correctLastWord(pid, layout, idle: stillIdle, current: currentLayout) { target in
+        guard monitor != nil, stillIdle(), AXIsProcessTrusted() else { report("cancelled or permission missing"); return }
+        correctLastWord(pid, layout, early:early, idle: stillIdle, current: currentLayout) { target in
             _ = TISSelectInputSource(target)
         }
     }
 
     // Recheck the field, caret and input source after spell checking.
-    func correctLastWord(_ pid: pid_t, _ layout: String, idle: () -> Bool,
+    func correctLastWord(_ pid: pid_t, _ layout: String, early: Bool = false, idle: () -> Bool,
                          current: () -> String, switchTo: (TISInputSource) -> Void) {
         let abc = "com.apple.keylayout.ABC", ru = "com.apple.keylayout.Russian", win = "com.apple.keylayout.RussianWin"
-        guard idle(), [abc,ru,win].contains(layout), let e = focused(pid),
-              let pos = selection(e), pos.length == 0, pos.location >= 5,
-              attribute(e,"AXNumberOfCharacters") as? Int == pos.location else {return}
-        let n = min(pos.location,44)
-        let tail = CFRange(location:pos.location-n,length:n)
-        guard let text = slice(e,tail), text.utf16.count == n, let word = tailWord(text,truncated:pos.location>n),
-              (word.first?.isASCII == true) == (layout == abc),
-              let target = layout == abc ? (findLayout(ru) ?? findLayout(win)) : findLayout(abc),
-              let result = detector.correction(word,pc:layout == win || layoutID(target) == win),
-              current() == layout, let active = focused(pid),CFEqual(active,e),
-              selection(e)?.location == pos.location, selection(e)?.length == 0,
-              slice(e,tail) == text, attribute(e,"AXNumberOfCharacters") as? Int == pos.location else {return}
-        let r = CFRange(location:pos.location-word.utf16.count-1,length:word.utf16.count+1)
-        guard idle(), AXUIElementSetAttributeValue(e,"AXSelectedTextRange" as CFString,rangeValue(r)) == .success else {return}
-        guard let selected = selection(e), selected.location == r.location, selected.length == r.length else {return}
-        guard idle(), current() == layout, let finalFocus = focused(pid), CFEqual(e,finalFocus),
-              attribute(e,"AXSelectedText") as? String == word+" ", idle(),
-              AXUIElementSetAttributeValue(e,"AXSelectedText" as CFString,(result+" ") as CFString) == .success else {
-            // Only undo the selection Flip made if it still belongs to this edit.
-            if let range = selection(e), range.location == r.location, range.length == r.length,
-               attribute(e,"AXSelectedText") as? String == word+" " {
-                _ = AXUIElementSetAttributeValue(e,"AXSelectedTextRange" as CFString,rangeValue(pos))
+        guard idle(), [abc,ru,win].contains(layout) else { report("layout or timing"); return }
+        guard let e = focused(pid) else { report("no editable focus"); return }
+        guard let pos = selection(e), pos.length == 0, pos.location >= (early ? 3 : 5),
+              pos.location < Int.max - 44 else { report("caret unavailable or too short"); return }
+        func sameEnd() -> Bool {
+            guard let count = attribute(e,"AXNumberOfCharacters") as? Int else {
+                // In editors without a count only proceed if the next character is absent.
+                return (slice(e,CFRange(location:pos.location,length:1)) ?? "").isEmpty
             }
+            return count == pos.location
+        }
+        guard sameEnd() else { report("not at end"); return }
+        let n = min(pos.location,early ? 5 : 44)
+        let tail = CFRange(location:pos.location-n,length:n)
+        guard let text = readRange(e,tail) else { report("range unavailable"); return }
+        guard let word = tailWord(text,truncated:pos.location>n,early:early) else {report("no word boundary"); return}
+        guard (word.first?.isASCII == true) == (layout == abc) else { report("alphabet mismatch"); return }
+        guard let target = layout == abc ? (findLayout(ru) ?? findLayout(win)) : findLayout(abc),
+              let result = detector.correction(word,pc:layout == win || layoutID(target) == win,early:early)
+              else { report("dictionary skipped"); return }
+        guard current() == layout, let active = focused(pid),CFEqual(active,e),
+              let caret = selection(e), caret.location == pos.location, caret.length == 0,
+              readRange(e,tail) == text, sameEnd() else { report("field changed"); return }
+        let separator = early ? "" : String(text.suffix(1))
+        let original = word + separator
+        let replacement = result + separator
+        let r = CFRange(location:pos.location-original.utf16.count,length:original.utf16.count)
+        guard idle(), AXUIElementSetAttributeValue(e,"AXSelectedTextRange" as CFString,rangeValue(r)) == .success
+              else { report("cannot select"); return }
+        func unchanged() -> Bool {
+            guard let active = focused(pid), CFEqual(e,active) else {return false}
+            return matchesSelection(e,r,original)
+        }
+        func restore() {
+            if unchanged() { _ = AXUIElementSetAttributeValue(e,"AXSelectedTextRange" as CFString,rangeValue(pos)) }
+        }
+        // A remote editor may acknowledge the request before publishing the new
+        // range. Never repeat the write and never retry over further input.
+        func waitForSelection() -> Bool {
+            for attempt in 0...6 {
+                if unchanged() { return true }
+                guard attempt < 6, idle(), current() == layout,
+                      let active = focused(pid), CFEqual(e,active),
+                      let now = selection(e),
+                      (now.location == pos.location && now.length == 0) ||
+                      (now.location == r.location && now.length == r.length)
+                      else {break}
+                Thread.sleep(forTimeInterval:0.008)
+            }
+            return false
+        }
+        guard idle(), current() == layout, waitForSelection(), idle() else {
+            if current() != layout { report("source changed") }
+            else if let now = selection(e) {
+                if now.length == 0 {report("selection ignored")}
+                else if now.location != r.location || now.length != r.length {report("range differs")}
+                else {report("selection text differs")}
+            } else { report("selection missing") }
+            restore()
             return
         }
-        if slice(e,r) == result+" ", let endFocus = focused(pid), CFEqual(endFocus,e), current() == layout, idle() {
-            switchTo(target)
+        // Electron may acknowledge an AX write without applying it to the editor.
+        let bundle = NSRunningApplication(processIdentifier:pid)?.bundleIdentifier?.lowercased()
+        let useInput = bundle == "com.openai.codex" || bundle == "mattermost.desktop"
+        if !useInput && writable(e,"AXSelectedText") {
+            let status = AXUIElementSetAttributeValue(e,"AXSelectedText" as CFString,replacement as CFString)
+            for attempt in 0...5 {
+                if let value = readRange(e,r), sameWord(value,replacement) {
+                    report("replaced")
+                    if let endFocus = focused(pid), CFEqual(endFocus,e), current() == layout, idle() {switchTo(target)}
+                    return
+                }
+                guard status == .success, attempt < 5, idle() else { break }
+                Thread.sleep(forTimeInterval:0.008)
+            }
+            guard status != .cannotComplete, status != .success else {
+                restore(); report("direct unconfirmed"); return
+            }
+        }
+        guard insertReplacement(replacement,pid:pid,verified:{
+                  current() == layout && unchanged() && idle()
+              }) else {restore(); report("replacement unconfirmed"); return}
+        report("alternate insertion")
+        DispatchQueue.main.asyncAfter(deadline:.now() + (early ? 0.015 : 0.04)) { [weak self] in
+            guard let self, self.monitor != nil, let active = focused(pid), CFEqual(active,e),
+                  currentLayout() == layout, let value = readRange(e,r), sameWord(value,replacement),
+                  let caret = selection(e), caret.location == pos.location, caret.length == 0,
+                  CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:.keyDown) >= (early ? 0.010 : 0.03)
+                  else { self?.report("alternate unconfirmed"); return }
+            self.report("alternate verified")
+            _ = TISSelectInputSource(target)
         }
     }
 }

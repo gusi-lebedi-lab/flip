@@ -27,13 +27,13 @@ func runIntegration() -> Never {
         let target = findLayout(ru) != nil ? ru : win
         var count = 0
         func check(_ input:String, _ expected:String, _ layout:String, _ next:String? = nil,
-                   range:NSRange? = nil, cancelAt:Int = 0, changed:Bool = false) {
+                   early:Bool = false, range:NSRange? = nil, cancelAt:Int = 0, changed:Bool = false) {
             view.string = input
             let cursor = range ?? NSRange(location:input.utf16.count,length:0)
             view.setSelectedRange(cursor)
             var switched:String?
             var checks = 0
-            flip.correctLastWord(getpid(),layout,idle:{
+            flip.correctLastWord(getpid(),layout,early:early,idle:{
                 checks += 1
                 return checks != cancelAt
             },current:{ changed ? "other" : layout },switchTo:{switched = layoutID($0)})
@@ -43,8 +43,40 @@ func runIntegration() -> Never {
                 exit(1)
             }
         }
+        for id in ["com.openai.codex","ru.keepcoder.Telegram","com.apple.systempreferences","com.apple.TextEdit","com.google.Chrome"] {
+            precondition(!flip.excludes(id))
+        }
+        for id in ["com.microsoft.VSCode","com.apple.dt.Xcode","com.apple.Terminal","com.1password.1password"] {
+            precondition(flip.excludes(id))
+        }
+        check("ghb","при",abc,target,early:true)
+        check("Ghbd","Прив",abc,target,early:true)
+        check("руд","руд",target,early:true)
+        check("рудд","hell",target,abc,early:true)
+        check("Привет ghb","Привет при",abc,target,early:true)
+        check("Привет ghbd","Привет прив",abc,target,early:true)
+        check("ghbxx","ghbxx",abc,early:true)
+        check("ghbdtn","ghbdtn",abc,early:true)
+        check("ghb","ghb",abc,early:true,cancelAt:2)
+        check("ghbd","ghbd",abc,early:true,changed:true)
+        check("ghbd","ghbd",abc,early:true,range:NSRange(location:3,length:0))
+        for input in ["gh","GHBD","hel","hell","app","git","http","test","1234","a@ghb","y-ghb","foo_ghb"] {
+            check(input,input,abc,early:true)
+        }
+        for input in ["при","прив","как","тест","мир","что"] {
+            check(input,input,target,early:true)
+        }
+        check("hf,jnftn ", "работает ", abc, target)
+        check("hello,world ", "hello,world ", abc)
+        check("fdnjvfnbxtcrjt ", "автоматическое ", abc, target)
         check("Ghbdtn ", "Привет ", abc, target)
         check("Руддщ ", "Hello ", target, abc)
+        check("руддщ ", "hello ", target, abc)
+        check("ghbdtn ", "привет ", abc, target)
+        check("ghbdtn\u{00a0}", "привет\u{00a0}", abc, target)
+        check("руддщ\u{00a0}", "hello\u{00a0}", target, abc)
+        check("ghbdtn\n", "ghbdtn\n", abc)
+        check("ghbdtn\t", "ghbdtn\t", abc)
         check("😊 Ghbdtn ", "😊 Привет ", abc, target)
         check("Ghbdtn ","Ghbdtn ", abc, cancelAt:1)
         check("Ghbdtn ","Ghbdtn ", abc, cancelAt:2)
@@ -71,6 +103,16 @@ func runIntegration() -> Never {
         },current:{abc},switchTo:{_ in fatalError("Unexpected switch")})
         precondition(phase == 3 && view.selectedRange().location == 0 && view.string == "Ghbdtn Ghbdtn ")
         count += 1
+        view.string = "hello ghbdtn "
+        view.setSelectedRange(NSRange(location:6,length:7))
+        let field = focused(getpid())!
+        let span = CFRange(location:6,length:7)
+        precondition(matchesSelection(field,span,"ghbdtn "))
+        precondition(!matchesSelection(field,span,"ghbdty "))
+        precondition(readRange(field,CFRange(location:0,length:45)) == nil)
+        view.setSelectedRange(NSRange(location:0,length:0))
+        precondition(!matchesSelection(field,span,"ghbdtn "))
+        count += 4
         let secret = NSSecureTextField(frame:view.bounds)
         w.contentView = secret
         w.makeFirstResponder(secret)
