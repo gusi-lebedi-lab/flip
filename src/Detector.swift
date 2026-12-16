@@ -48,3 +48,34 @@ final class Detector {
         return accepts(candidate,target) ? candidate : nil
     }
 }
+
+extension Detector {
+    func convertLetter(_ letter:Character, pc:Bool) -> Character? {
+        guard let value = context.objectForKeyedSubscript("flip")?.call(withArguments:[String(letter),pc]),
+              value.isString, let string = value.toString(), string.count == 1 else {return nil}
+        return string.first
+    }
+}
+
+extension Detector {
+    // Match pairs, never an isolated one-letter token or a single abbreviation.
+    func shortPhrase(_ text:String, truncated:Bool) -> (String,String)? {
+        guard text.last == " " || text.last == "\u{00a0}" else {return nil}
+        let body = text.dropLast()
+        let words = body.split(omittingEmptySubsequences:false,whereSeparator:{$0.isWhitespace})
+        guard words.count >= 2, !truncated || words.count > 2 else {return nil}
+        let left = String(words[words.count-2]), right = String(words.last!)
+        guard (2...3).contains(left.count), (1...3).contains(right.count),
+              left == left.lowercased() || left == left.capitalized,
+              right == right.lowercased(), !accepts(left,"en"),
+              let a = context.objectForKeyedSubscript("flip")?.call(withArguments:[left,false])?.toString(),
+              let b = context.objectForKeyedSubscript("flip")?.call(withArguments:[right,false])?.toString(),
+              ["ой","ах","ну","да","нет","где","как","что","вот","это","ты","он","мы"].contains(a.lowercased()),
+              ["а","и","я","у","в","к","с","о","не","же","ты","он","мы","вы","да","ну","как","что","так","это"].contains(b)
+              else {return nil}
+        let pair = String(body.suffix(left.count+right.count+1))
+        let gap = String(pair.dropFirst(left.count).prefix(1))
+        guard gap == " " || gap == "\u{00a0}" else {return nil}
+        return (pair,a+gap+b)
+    }
+}

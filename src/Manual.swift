@@ -58,6 +58,8 @@ extension FlipApp {
         }
         toggle.target = self
         menu.addItem(toggle)
+        undoItem = row("Отменить автозамену","arrow.uturn.backward",#selector(undoWord))
+        undoItem?.isHidden = true
         let command = row("Исправить выделение","text.cursor",#selector(manualClick),"l")
         command.keyEquivalentModifierMask = [.control,.option,.command]
         menu.addItem(.separator())

@@ -125,6 +125,19 @@ func runIntegration() -> Never {
             precondition(view.selectedRange() == NSRange(location:before.utf16.count,length:0))
             count += 1
         }
+        roundTrip("jq f ","ой а ",abc,target,early:false)
+        check("Jq f ","Ой а ",abc,target)
+        check("тест jq f ","тест ой а ",abc,target)
+        check("jq f\u{00a0}","ой а\u{00a0}",abc,target)
+        for sample in ["jq ", "f ", "jq -r ", "xjq f ", "jq\nf ", "jq  f ", "JQ f ", "go a ", "do it ", "we are "] {
+            check(sample,sample,abc)
+        }
+        flip.clearEditState()
+        check("jq f ","ой а ",abc,target)
+        let pair = flip.undo!
+        flip.undo = nil
+        precondition(flip.follow(pair,getpid(),target,restore:true,idle:{true},current:{target},switchTo:{_ in}))
+        precondition(view.string == "jq f ")
         roundTrip("ghb","при",abc,target,early:true)
         check("ghbd","ghbd",abc,early:true)
         check("ghbdtn ","ghbdtn ",abc)
@@ -133,6 +146,35 @@ func runIntegration() -> Never {
         roundTrip("рудд","hell",target,abc,early:true)
         roundTrip("ghbdtn ","привет ",abc,target,early:false)
         roundTrip("руддщ\u{00a0}","hello\u{00a0}",target,abc,early:false)
+        func continued(_ input:String, _ expected:String, reverse:Bool = false, restore:Bool = false,
+                       stale:Bool = false, interrupted:Bool = false) {
+            flip.clearEditState()
+            let source = reverse ? target : abc
+            let dest = reverse ? abc : target
+            check(reverse ? "рудд" : "ghb",reverse ? "hell" : "при",source,dest,early:true)
+            let edit = flip.undo!
+            view.string = input
+            view.setSelectedRange(NSRange(location:input.utf16.count,length:0))
+            let layout = stale ? source : dest
+            var selected:String?
+            _ = flip.follow(edit,getpid(),layout,restore:restore,idle:{!interrupted},current:{layout},
+                            switchTo:{selected = layoutID($0)})
+            precondition(view.string == expected && view.selectedRange().location == expected.utf16.count)
+            if input != expected {precondition(selected == (restore ? source : dest))}
+            count += 1
+        }
+        for suffix in ["dtn","dеn","веn","вtn","dtт","вtт","dет","вет"] {
+            continued("при"+suffix,"привет")
+            continued("при"+suffix+" ","привет ",stale:true)
+            continued("при"+suffix,"ghbdtn",restore:true)
+        }
+        continued("hellщ","hello",reverse:true)
+        continued("hello ","руддщ ",reverse:true,restore:true)
+        continued("приdtn","приdtn",interrupted:true)
+        for text in ["при мир","при hello","другdtn","при@abc","при12","при🙂","приdtn ещё","приdtn!"] {
+            continued(text,text)
+        }
+        flip.clearEditState()
         for scenario in 0..<8 {
             flip.clearEditState()
             check("ghb","при",abc,target,early:true)

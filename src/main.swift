@@ -68,7 +68,15 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     var monitor: Any?
     var pending: DispatchWorkItem?
-    var undo: Correction?
+    private var shortcut: UndoShortcut?
+    var undoItem: NSMenuItem?
+    var undo: Correction? {
+        didSet {
+            shortcut?.update(undo != nil && monitor != nil)
+            undoItem?.isHidden = undo == nil
+        }
+    }
+    var immediateUndo = false
     var skippedWord: (field: AXUIElement, start: Int)?
     var revision = 0
 
@@ -110,14 +118,14 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         toggle.title = active ? "Выключить автоисправление" : "Включить автоисправление"
         toggle.image = menuSymbol(active ? "switch.2" : "wand.and.stars")
         status.stringValue = notice ?? (active
-            ? "Включено. Проверка на 3-й и 4-й букве и по пробелу. Для отмены сразу нажми ⌫ (Backspace)."
-            : "Проверка на 3-й и 4-й букве и по пробелу. Для отмены сразу нажми ⌫ (Backspace).")
+            ? "Включено. Отмена сразу — ⌫. Для отмены после набора слова нажми ⇧⌘Z (Shift + Command + Z)."
+            : "Отмена сразу — ⌫. Для отмены после набора слова нажми ⇧⌘Z (Shift + Command + Z).")
         drawIcon()
         item.button?.toolTip = active ? "Flip · включено" : "Flip · выключено"
     }
     private func makePanel() {
         window = NSWindow(contentRect: NSRect(x:0,y:0,width:440,height:270), styleMask:[.titled,.closable,.miniaturizable], backing:.buffered,defer:false)
-        window.title = "Flip  ·  1.2"
+        window.title = "Flip  ·  1.2.2"
         window.isReleasedWhenClosed = false
         let view = window.contentView!
         func label(_ text:String, _ y:CGFloat, heading:Bool = false) -> NSTextField {
@@ -178,6 +186,8 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         item.isVisible = true
         item.button?.imageScaling = .scaleProportionallyDown
         item.menu = makeMenu()
+        shortcut = UndoShortcut()
+        shortcut?.owner = self
         NSWorkspace.shared.notificationCenter.addObserver(self, selector:#selector(changedApp(_:)),
             name:NSWorkspace.didActivateApplicationNotification, object:nil)
         NSApp.servicesProvider = self
@@ -206,8 +216,8 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     @objc func help(){
         let a = NSAlert()
-        a.messageText = "Flip 1.2"
-        a.informativeText = "Flip проверяет 3–4 первые буквы слова в конце поля и переключает раскладку при уверенной замене. Если начало неоднозначно, повторяет проверку по пробелу. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. Нажми ⌫ в течение 3 секунд сразу после замены, чтобы вернуть текст и раскладку. Последняя замена хранится в памяти до 3 секунд. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
+        a.messageText = "Flip 1.2.2"
+        a.informativeText = "Flip проверяет 3–4 первые буквы слова в конце поля и переключает раскладку при уверенной замене. Если начало неоднозначно, повторяет проверку по пробелу. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. Нажми ⌫ в течение 3 секунд сразу после замены, чтобы вернуть текст и раскладку. Если продолжаешь вводить слово, нажми ⇧⌘Z для отмены. Последняя замена хранится в памяти до 15 секунд. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
         NSApp.activate(ignoringOtherApps:true)
         a.runModal()
     }
@@ -235,8 +245,11 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     func onEvent(_ e: NSEvent) {
         if e.cgEvent?.getIntegerValueField(.eventSourceUserData) == flipEventTag { return }
+        let flags = e.modifierFlags.intersection([.command,.option,.control,.shift])
+        if e.type == .keyDown && e.keyCode == 6 && flags == [.command,.shift] {return}
         let last = undo
-        undo = nil
+        let immediate = immediateUndo
+        immediateUndo = false
         invalidatePending()
         // Filter by physical key only. Never accumulate keystrokes or text.
         let backspace = e.keyCode == 51
@@ -244,17 +257,23 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         guard e.type == .keyDown, !e.isARepeat,
               !early || (0...9).contains(e.keyCode) || (11...17).contains(e.keyCode) ||
               (30...35).contains(e.keyCode) || (37...47).contains(e.keyCode) || e.keyCode == 50,
-              e.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty,
+              flags.isEmpty,
               !IsSecureEventInputEnabled(),
               let app = NSWorkspace.shared.frontmostApplication,
               let id = app.bundleIdentifier?.lowercased(),
-              !excludes(id) else { skippedWord = nil; return }
+              !excludes(id) else { undo = nil; skippedWord = nil; return }
         let pid = app.processIdentifier
         let layout = currentLayout()
         let stamp = e.timestamp
-        let revert = backspace ? last : nil
-        if backspace && revert == nil { skippedWord = nil; return }
-        schedule(pid,layout,stamp,early,revert)
+        if backspace {
+            undo = nil
+            skippedWord = nil
+            guard let edit = last, immediate && stamp < edit.quickDeadline else {return}
+            schedule(pid,layout,stamp,false,edit)
+            return
+        }
+        if last?.pid != pid || last?.replacement.last?.isWhitespace == true { undo = nil }
+        schedule(pid,layout,stamp,early,nil)
     }
     func invalidatePending() {
         revision &+= 1
@@ -284,6 +303,11 @@ final class FlipApp: NSObject, NSApplicationDelegate {
             revertCorrection(edit,pid,layout,idle:stillIdle,current:currentLayout) { _ = TISSelectInputSource($0) }
             return
         }
+        if let edit = undo {
+            if follow(edit,pid,layout,restore:false,idle:stillIdle,current:currentLayout,
+                      switchTo:{ _ = TISSelectInputSource($0) }) {return}
+            undo = nil
+        }
         correctLastWord(pid, layout, early:early, idle: stillIdle, current: currentLayout) { target in
             _ = TISSelectInputSource(target)
         }
@@ -308,7 +332,8 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         let n = min(pos.location,early ? 5 : 44)
         let tail = CFRange(location:pos.location-n,length:n)
         guard let text = readRange(e,tail) else { report("range unavailable"); return }
-        guard let word = tailWord(text,truncated:pos.location>n,early:early) else {report("no word boundary"); return}
+        let pair = !early && layout == abc ? detector.shortPhrase(text,truncated:pos.location>n) : nil
+        guard let word = pair?.0 ?? tailWord(text,truncated:pos.location>n,early:early) else {report("no word boundary"); return}
         let start = pos.location - word.utf16.count - (early ? 0 : 1)
         if let skip = skippedWord {
             let same = CFEqual(e,skip.field) && skip.start == start
@@ -317,7 +342,7 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         }
         guard (word.first?.isASCII == true) == (layout == abc) else { report("alphabet mismatch"); return }
         guard let target = layout == abc ? (findLayout(ru) ?? findLayout(win)) : findLayout(abc),
-              let result = detector.correction(word,pc:layout == win || layoutID(target) == win,early:early)
+              let result = pair?.1 ?? detector.correction(word,pc:layout == win || layoutID(target) == win,early:early)
               else { report("dictionary skipped"); return }
         guard current() == layout, let active = focused(pid),CFEqual(active,e),
               let caret = selection(e), caret.location == pos.location, caret.length == 0,
@@ -332,7 +357,7 @@ final class FlipApp: NSObject, NSApplicationDelegate {
 
     func replace(_ e: AXUIElement, _ pid: pid_t, _ pos: CFRange, _ r: CFRange,
                  _ original: String, _ replacement: String, _ layout: String, _ target: TISInputSource,
-                 undoing: Bool, idle: () -> Bool, current: () -> String, switchTo: (TISInputSource) -> Void) {
+                 undoing: Bool, continuation: Correction? = nil, idle: () -> Bool, current: () -> String, switchTo: (TISInputSource) -> Void) {
         let early = replacement.last?.isWhitespace == false
         let finalEnd = r.location + replacement.utf16.count
         let resultRange = CFRange(location:r.location,length:replacement.utf16.count)
@@ -345,6 +370,9 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         func remember() {
             if undoing {
                 if early { self.skippedWord = (e,r.location) }
+            } else if let continued = continuation {
+                self.armUndo(continued)
+                self.immediateUndo = false
             } else {
                 self.armUndo(Correction(field:e,pid:pid,start:r.location,original:original,
                                         replacement:replacement,from:layout,to:layoutID(target)))
@@ -392,7 +420,7 @@ final class FlipApp: NSObject, NSApplicationDelegate {
             for attempt in 0...5 {
                 if verified() {
                     report("replaced")
-                    if let endFocus = focused(pid), CFEqual(endFocus,e), current() == layout, idle() {remember(); switchTo(target)}
+                    if let endFocus = focused(pid), CFEqual(endFocus,e), current() == layout {remember(); switchTo(target)}
                     return
                 }
                 guard status == .success, attempt < 5, idle() else { break }
@@ -405,15 +433,21 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         guard insertReplacement(replacement,pid:pid,verified:{
                   current() == layout && unchanged() && idle()
               }) else {restore(); report("replacement unconfirmed"); return}
-        report("alternate insertion")
-        DispatchQueue.main.asyncAfter(deadline:.now() + (early ? 0.015 : 0.04)) { [weak self] in
-            guard let self, self.monitor != nil, let active = focused(pid), CFEqual(active,e),
-                  currentLayout() == layout, self.revision == generation, verified(),
-                  CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:.keyDown) >= (early ? 0.010 : 0.03)
-                  else { self?.report("alternate unconfirmed"); return }
-            self.report("alternate verified")
-            remember()
-            _ = TISSelectInputSource(target)
+        // A new keystroke must not cancel the layout change after insertion.
+        // Set the source in the same event turn, then verify the replaced span.
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, current() == layout else {return}
+        remember()
+        switchTo(target)
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.09) { [weak self] in
+            guard let self, self.monitor != nil, self.revision == generation,
+                  let active = focused(pid), CFEqual(active,e),
+                  let value = readRange(e,resultRange), !sameWord(value,replacement),
+                  matchesSelection(e,r,original) else {return}
+            self.clearEditState()
+            restore()
+            if currentLayout() == layoutID(target), let prior = findLayout(layout) {
+                _ = TISSelectInputSource(prior)
+            }
         }
     }
 }
