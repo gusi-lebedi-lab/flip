@@ -61,6 +61,9 @@ func tailWord(_ text: String, truncated: Bool, early: Bool = false) -> String? {
 }
 final class FlipApp: NSObject, NSApplicationDelegate {
     let detector = Detector(source:try! String(contentsOf:Bundle.main.url(forResource:"Flip",withExtension:"js")!,encoding:.utf8))
+    #if !FLIP_TEST
+    lazy var updates = FlipUpdates()
+    #endif
     var item: NSStatusItem!
     private let diagnosticDeadline = CommandLine.arguments.contains("--diagnose") ? Date().addingTimeInterval(900) : Date.distantPast
     private func report(_ message:String) {
@@ -124,7 +127,7 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     private func makePanel() {
         window = NSWindow(contentRect: NSRect(x:0,y:0,width:440,height:270), styleMask:[.titled,.closable,.miniaturizable], backing:.buffered,defer:false)
-        window.title = "Flip  ·  1.3"
+        window.title = "Flip  ·  1.4"
         window.isReleasedWhenClosed = false
         let view = window.contentView!
         func label(_ text:String, _ y:CGFloat, heading:Bool = false) -> NSTextField {
@@ -192,6 +195,23 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
         makePanel()
+        #if !FLIP_TEST
+        let defaults = UserDefaults.standard
+        let build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? ""
+        let previous = defaults.string(forKey:"FlipLastBuild")
+        defaults.set(build,forKey:"FlipLastBuild")
+        if previous != nil, previous != build, defaults.bool(forKey:"FlipAutoWasOn") {
+            if AXIsProcessTrusted() {
+                change()
+            } else {
+                notice = "После обновления нужно снова разрешить доступ. Включи переключатель, чтобы открыть настройки."
+                render()
+                showPanel()
+            }
+        }
+        defaults.set(monitor != nil,forKey:"FlipAutoWasOn")
+        updates.start()
+        #endif
         if CommandLine.arguments.contains("--show-access") {
             if AXIsProcessTrusted() {
                 notice = "Доступ получен. Включи автоисправление переключателем выше."
@@ -215,14 +235,17 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     @objc func help(){
         let a = NSAlert()
-        a.messageText = "Flip 1.3"
+        a.messageText = "Flip 1.4"
         a.informativeText = "Flip проверяет слово в конце поля начиная с третьей буквы и переключает раскладку при уверенной замене. После пробела Flip также проверяет 100 коротких пар. Например, «z yt» превращается в «я не». Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. Нажми ⇧⌘Z или выбери «Отменить автозамену» в меню Flip, чтобы вернуть текст и раскладку. Последняя замена хранится в памяти до 15 секунд. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
         NSApp.activate(ignoringOtherApps:true)
         a.runModal()
     }
     @objc func change(){
         permissionCheck?.invalidate()
-        defer { render() }
+        defer {
+            UserDefaults.standard.set(monitor != nil,forKey:"FlipAutoWasOn")
+            render()
+        }
         if let m = monitor {
             NSEvent.removeMonitor(m)
             monitor = nil

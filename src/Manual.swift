@@ -64,6 +64,9 @@ extension FlipApp {
         command.keyEquivalentModifierMask = [.control,.option,.command]
         menu.addItem(.separator())
         _ = row("Открыть Flip","macwindow",#selector(showPanel))
+        #if !FLIP_TEST
+        updates.attach(to:row("Обновления","arrow.triangle.2.circlepath",#selector(showPanel)))
+        #endif
         _ = row("Как работает Flip","questionmark.circle",#selector(help))
         menu.addItem(.separator())
         let quit = row("Завершить Flip","power",#selector(NSApplication.terminate(_:)),"q")

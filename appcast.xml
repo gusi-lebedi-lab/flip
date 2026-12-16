@@ -1,0 +1,20 @@
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Flip</title>
+        <sparkle:bundleIdentifier>io.github.gusi-lebedi-lab.flip</sparkle:bundleIdentifier>
+        <item>
+            <title>1.4.0</title>
+            <pubDate>Wed, 16 Dec 2026 14:30:29 +0700</pubDate>
+            <sparkle:version>1400</sparkle:version>
+            <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://raw.githubusercontent.com/gusi-lebedi-lab/flip/v1.4/downloads/Flip-1.4.zip" length="2245534" type="application/octet-stream" sparkle:edSignature="yL7kDNpDlX2A/65S32YMcjWdZcVepaXs6Xwzkw+xaICSIgLMLmP8SWH6rP7xvJtFNHMukTvOm/zArDAVO46EAw=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: lJoC4KcEP+d/XQmECgqAtq/FlMoYwkeBqOoNL8wSEcMYyPSUc8NgsjoJrulSXTnQrf/HOE9k1jYtqX2wHdOrBw==
+length: 1213
+-->
