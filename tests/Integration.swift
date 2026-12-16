@@ -118,9 +118,8 @@ func runIntegration() -> Never {
             check(before,after,source,dest,early:early)
             guard let edit = flip.undo else { fatalError("Missing undo") }
             flip.undo = nil
-            view.deleteBackward(nil)
             var switched:String?
-            flip.revertCorrection(edit,getpid(),dest,idle:{true},current:{dest},switchTo:{switched = layoutID($0)})
+            _ = flip.follow(edit,getpid(),dest,restore:true,idle:{true},current:{dest},switchTo:{switched = layoutID($0)})
             precondition(view.string == before && switched == source && flip.undo == nil)
             precondition(view.selectedRange() == NSRange(location:before.utf16.count,length:0))
             count += 1
@@ -180,23 +179,36 @@ func runIntegration() -> Never {
             check("ghb","при",abc,target,early:true)
             var edit = flip.undo!
             flip.undo = nil
-            view.deleteBackward(nil)
             switch scenario {
             case 0: edit.deadline = 0
             case 1: view.string = "на"
             case 2: view.setSelectedRange(NSRange(location:1,length:0))
             case 3: view.setSelectedRange(NSRange(location:0,length:2))
-            case 4: view.string = "при"
+            case 4: view.deleteBackward(nil)
             default: break
             }
             let prior = view.string
-            flip.revertCorrection(edit,scenario == 5 ? -1 : getpid(),target,
+            _ = flip.follow(edit,scenario == 5 ? -1 : getpid(),target,restore:true,
                 idle:{scenario != 6},current:{scenario == 7 ? abc : target},
                 switchTo:{_ in fatalError("Unsafe undo")})
             precondition(view.string == prior)
             count += 1
         }
         flip.clearEditState()
+        // Backspace belongs to the editor, including immediately after a correction.
+        for early in [true,false] {
+            check(early ? "ghb" : "ghbdtn ",early ? "при" : "привет ",abc,target,early:early)
+            precondition(flip.undo != nil)
+            let key = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],
+                timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:w.windowNumber,
+                context:nil,characters:"\u{7f}",charactersIgnoringModifiers:"\u{7f}",
+                isARepeat:false,keyCode:51)!
+            flip.onEvent(key)
+            view.deleteBackward(nil)
+            precondition(flip.pending == nil && flip.undo == nil)
+            precondition(view.string == (early ? "пр" : "привет"))
+            count += 1
+        }
         // Model the next keystroke arriving at each checkpoint before a write.
         for i in 0..<400 {
             let input = i % 2 == 0 ? "ghb" : "ghbdtn "
@@ -206,7 +218,7 @@ func runIntegration() -> Never {
         for i in 0..<500 {
             let previous = flip.pending
             flip.invalidatePending()
-            flip.schedule(getpid(),abc,ProcessInfo.processInfo.systemUptime,i % 2 == 0,nil)
+            flip.schedule(getpid(),abc,ProcessInfo.processInfo.systemUptime,i % 2 == 0)
             precondition(flip.pending != nil && (i == 0 || previous?.isCancelled == true))
             count += 1
         }

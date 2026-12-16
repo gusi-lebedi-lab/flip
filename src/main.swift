@@ -76,7 +76,6 @@ final class FlipApp: NSObject, NSApplicationDelegate {
             undoItem?.isHidden = undo == nil
         }
     }
-    var immediateUndo = false
     var skippedWord: (field: AXUIElement, start: Int)?
     var revision = 0
 
@@ -118,14 +117,14 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         toggle.title = active ? "Выключить автоисправление" : "Включить автоисправление"
         toggle.image = menuSymbol(active ? "switch.2" : "wand.and.stars")
         status.stringValue = notice ?? (active
-            ? "Включено. Отмена сразу — ⌫. Для отмены после набора слова нажми ⇧⌘Z (Shift + Command + Z)."
-            : "Отмена сразу — ⌫. Для отмены после набора слова нажми ⇧⌘Z (Shift + Command + Z).")
+            ? "Включено. Для отмены автозамены нажми ⇧⌘Z (Shift + Command + Z) в течение 15 секунд."
+            : "Для отмены автозамены нажми ⇧⌘Z (Shift + Command + Z) в течение 15 секунд.")
         drawIcon()
         item.button?.toolTip = active ? "Flip · включено" : "Flip · выключено"
     }
     private func makePanel() {
         window = NSWindow(contentRect: NSRect(x:0,y:0,width:440,height:270), styleMask:[.titled,.closable,.miniaturizable], backing:.buffered,defer:false)
-        window.title = "Flip  ·  1.2.2"
+        window.title = "Flip  ·  1.2.3"
         window.isReleasedWhenClosed = false
         let view = window.contentView!
         func label(_ text:String, _ y:CGFloat, heading:Bool = false) -> NSTextField {
@@ -216,8 +215,8 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     @objc func help(){
         let a = NSAlert()
-        a.messageText = "Flip 1.2.2"
-        a.informativeText = "Flip проверяет 3–4 первые буквы слова в конце поля и переключает раскладку при уверенной замене. Если начало неоднозначно, повторяет проверку по пробелу. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. Нажми ⌫ в течение 3 секунд сразу после замены, чтобы вернуть текст и раскладку. Если продолжаешь вводить слово, нажми ⇧⌘Z для отмены. Последняя замена хранится в памяти до 15 секунд. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
+        a.messageText = "Flip 1.2.3"
+        a.informativeText = "Flip проверяет 3–4 первые буквы слова в конце поля и переключает раскладку при уверенной замене. Если начало неоднозначно, повторяет проверку по пробелу. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. Нажми ⇧⌘Z или выбери «Отменить автозамену» в меню Flip, чтобы вернуть текст и раскладку. Последняя замена хранится в памяти до 15 секунд. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
         NSApp.activate(ignoringOtherApps:true)
         a.runModal()
     }
@@ -248,12 +247,9 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         let flags = e.modifierFlags.intersection([.command,.option,.control,.shift])
         if e.type == .keyDown && e.keyCode == 6 && flags == [.command,.shift] {return}
         let last = undo
-        let immediate = immediateUndo
-        immediateUndo = false
         invalidatePending()
         // Filter by physical key only. Never accumulate keystrokes or text.
-        let backspace = e.keyCode == 51
-        let early = e.keyCode != 49 && !backspace
+        let early = e.keyCode != 49
         guard e.type == .keyDown, !e.isARepeat,
               !early || (0...9).contains(e.keyCode) || (11...17).contains(e.keyCode) ||
               (30...35).contains(e.keyCode) || (37...47).contains(e.keyCode) || e.keyCode == 50,
@@ -265,32 +261,25 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         let pid = app.processIdentifier
         let layout = currentLayout()
         let stamp = e.timestamp
-        if backspace {
-            undo = nil
-            skippedWord = nil
-            guard let edit = last, immediate && stamp < edit.quickDeadline else {return}
-            schedule(pid,layout,stamp,false,edit)
-            return
-        }
         if last?.pid != pid || last?.replacement.last?.isWhitespace == true { undo = nil }
-        schedule(pid,layout,stamp,early,nil)
+        schedule(pid,layout,stamp,early)
     }
     func invalidatePending() {
         revision &+= 1
         pending?.cancel()
         pending = nil
     }
-    func schedule(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool, _ revert: Correction?) {
+    func schedule(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool) {
         let generation = revision
         let job = DispatchWorkItem { [weak self] in
             guard let self, self.revision == generation else {return}
             self.pending = nil
-            self.check(pid,layout,stamp,early,revert)
+            self.check(pid,layout,stamp,early)
         }
         pending = job
         DispatchQueue.main.asyncAfter(deadline:.now() + (early ? 0.030 : 0.065),execute:job)
     }
-    func check(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool, _ revert: Correction?) {
+    func check(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool) {
         func stillIdle() -> Bool {
             let age = ProcessInfo.processInfo.systemUptime - stamp
             let last = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType:.keyDown)
@@ -299,10 +288,6 @@ final class FlipApp: NSObject, NSApplicationDelegate {
             return age >= 0 && age < 0.6 && last + 0.01 >= age && click >= age
         }
         guard monitor != nil, stillIdle(), AXIsProcessTrusted() else { report("cancelled or permission missing"); return }
-        if let edit = revert {
-            revertCorrection(edit,pid,layout,idle:stillIdle,current:currentLayout) { _ = TISSelectInputSource($0) }
-            return
-        }
         if let edit = undo {
             if follow(edit,pid,layout,restore:false,idle:stillIdle,current:currentLayout,
                       switchTo:{ _ = TISSelectInputSource($0) }) {return}
@@ -372,7 +357,6 @@ final class FlipApp: NSObject, NSApplicationDelegate {
                 if early { self.skippedWord = (e,r.location) }
             } else if let continued = continuation {
                 self.armUndo(continued)
-                self.immediateUndo = false
             } else {
                 self.armUndo(Correction(field:e,pid:pid,start:r.location,original:original,
                                         replacement:replacement,from:layout,to:layoutID(target)))
