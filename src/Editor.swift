@@ -1,5 +1,7 @@
 import AppKit
 
+let flipEventTag: Int64 = 0x464C49503132
+
 // Restrict the AXValue fallback to short fields with a known length.
 func readRange(_ e: AXUIElement, _ range: CFRange) -> String? {
     guard range.location >= 0, range.length > 0, range.length <= 44 else { return nil }
@@ -40,6 +42,7 @@ func insertReplacement(_ text: String, pid: pid_t, verified: () -> Bool) -> Bool
           let up = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:false) else {return false}
     for event in [down,up] {
         event.flags = []
+        event.setIntegerValueField(.eventSourceUserData,value:flipEventTag)
         event.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)
     }
     guard verified() else { return false }

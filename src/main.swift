@@ -68,6 +68,16 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     var monitor: Any?
     var pending: DispatchWorkItem?
+    var undo: Correction?
+    var skippedWord: (field: AXUIElement, start: Int)?
+    var revision = 0
+
+    func clearEditState() {
+        invalidatePending()
+        undo = nil
+        skippedWord = nil
+    }
+    @objc func changedApp(_ note: Notification) { clearEditState() }
     let toggle = NSMenuItem(title:"Автоисправление",action:#selector(change),keyEquivalent:"")
     private var notice: String?
     private var permissionCheck: Timer?
@@ -100,14 +110,14 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         toggle.title = active ? "Выключить автоисправление" : "Включить автоисправление"
         toggle.image = menuSymbol(active ? "switch.2" : "wand.and.stars")
         status.stringValue = notice ?? (active
-            ? "Включено. Flip проверяет слово на 3-й и 4-й букве, затем по пробелу. При замене меняется и раскладка."
-            : "Flip проверяет слово на 3-й и 4-й букве, затем по пробелу. При замене меняется и раскладка.")
+            ? "Включено. Проверка на 3-й и 4-й букве и по пробелу. Для отмены сразу нажми ⌫ (Backspace)."
+            : "Проверка на 3-й и 4-й букве и по пробелу. Для отмены сразу нажми ⌫ (Backspace).")
         drawIcon()
         item.button?.toolTip = active ? "Flip · включено" : "Flip · выключено"
     }
     private func makePanel() {
         window = NSWindow(contentRect: NSRect(x:0,y:0,width:440,height:270), styleMask:[.titled,.closable,.miniaturizable], backing:.buffered,defer:false)
-        window.title = "Flip  ·  1.2 β"
+        window.title = "Flip  ·  1.2"
         window.isReleasedWhenClosed = false
         let view = window.contentView!
         func label(_ text:String, _ y:CGFloat, heading:Bool = false) -> NSTextField {
@@ -168,6 +178,8 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         item.isVisible = true
         item.button?.imageScaling = .scaleProportionallyDown
         item.menu = makeMenu()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector:#selector(changedApp(_:)),
+            name:NSWorkspace.didActivateApplicationNotification, object:nil)
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
         makePanel()
@@ -194,8 +206,8 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     @objc func help(){
         let a = NSAlert()
-        a.messageText = "Flip 1.2 β"
-        a.informativeText = "Flip проверяет 3–4 первые буквы слова в конце поля и переключает раскладку при уверенной замене. Если начало неоднозначно, повторяет проверку по пробелу. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. История не сохраняется. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
+        a.messageText = "Flip 1.2"
+        a.informativeText = "Flip проверяет 3–4 первые буквы слова в конце поля и переключает раскладку при уверенной замене. Если начало неоднозначно, повторяет проверку по пробелу. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. Нажми ⌫ в течение 3 секунд сразу после замены, чтобы вернуть текст и раскладку. Последняя замена хранится в памяти до 3 секунд. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
         NSApp.activate(ignoringOtherApps:true)
         a.runModal()
     }
@@ -205,7 +217,7 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         if let m = monitor {
             NSEvent.removeMonitor(m)
             monitor = nil
-            pending?.cancel()
+            clearEditState()
             notice = nil
             return
         }
@@ -222,9 +234,13 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         notice = nil
     }
     func onEvent(_ e: NSEvent) {
-        pending?.cancel()
+        if e.cgEvent?.getIntegerValueField(.eventSourceUserData) == flipEventTag { return }
+        let last = undo
+        undo = nil
+        invalidatePending()
         // Filter by physical key only. Never accumulate keystrokes or text.
-        let early = e.keyCode != 49
+        let backspace = e.keyCode == 51
+        let early = e.keyCode != 49 && !backspace
         guard e.type == .keyDown, !e.isARepeat,
               !early || (0...9).contains(e.keyCode) || (11...17).contains(e.keyCode) ||
               (30...35).contains(e.keyCode) || (37...47).contains(e.keyCode) || e.keyCode == 50,
@@ -232,15 +248,30 @@ final class FlipApp: NSObject, NSApplicationDelegate {
               !IsSecureEventInputEnabled(),
               let app = NSWorkspace.shared.frontmostApplication,
               let id = app.bundleIdentifier?.lowercased(),
-              !excludes(id) else {return}
+              !excludes(id) else { skippedWord = nil; return }
         let pid = app.processIdentifier
         let layout = currentLayout()
         let stamp = e.timestamp
-        let job = DispatchWorkItem { [weak self] in self?.check(pid,layout,stamp,early) }
+        let revert = backspace ? last : nil
+        if backspace && revert == nil { skippedWord = nil; return }
+        schedule(pid,layout,stamp,early,revert)
+    }
+    func invalidatePending() {
+        revision &+= 1
+        pending?.cancel()
+        pending = nil
+    }
+    func schedule(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool, _ revert: Correction?) {
+        let generation = revision
+        let job = DispatchWorkItem { [weak self] in
+            guard let self, self.revision == generation else {return}
+            self.pending = nil
+            self.check(pid,layout,stamp,early,revert)
+        }
         pending = job
         DispatchQueue.main.asyncAfter(deadline:.now() + (early ? 0.030 : 0.065),execute:job)
     }
-    func check(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool) {
+    func check(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool, _ revert: Correction?) {
         func stillIdle() -> Bool {
             let age = ProcessInfo.processInfo.systemUptime - stamp
             let last = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType:.keyDown)
@@ -249,6 +280,10 @@ final class FlipApp: NSObject, NSApplicationDelegate {
             return age >= 0 && age < 0.6 && last + 0.01 >= age && click >= age
         }
         guard monitor != nil, stillIdle(), AXIsProcessTrusted() else { report("cancelled or permission missing"); return }
+        if let edit = revert {
+            revertCorrection(edit,pid,layout,idle:stillIdle,current:currentLayout) { _ = TISSelectInputSource($0) }
+            return
+        }
         correctLastWord(pid, layout, early:early, idle: stillIdle, current: currentLayout) { target in
             _ = TISSelectInputSource(target)
         }
@@ -274,6 +309,12 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         let tail = CFRange(location:pos.location-n,length:n)
         guard let text = readRange(e,tail) else { report("range unavailable"); return }
         guard let word = tailWord(text,truncated:pos.location>n,early:early) else {report("no word boundary"); return}
+        let start = pos.location - word.utf16.count - (early ? 0 : 1)
+        if let skip = skippedWord {
+            let same = CFEqual(e,skip.field) && skip.start == start
+            if !same || !early { skippedWord = nil }
+            if same { return }
+        }
         guard (word.first?.isASCII == true) == (layout == abc) else { report("alphabet mismatch"); return }
         guard let target = layout == abc ? (findLayout(ru) ?? findLayout(win)) : findLayout(abc),
               let result = detector.correction(word,pc:layout == win || layoutID(target) == win,early:early)
@@ -285,6 +326,30 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         let original = word + separator
         let replacement = result + separator
         let r = CFRange(location:pos.location-original.utf16.count,length:original.utf16.count)
+        replace(e,pid,pos,r,original,replacement,layout,target,undoing:false,
+                idle:idle,current:current,switchTo:switchTo)
+    }
+
+    func replace(_ e: AXUIElement, _ pid: pid_t, _ pos: CFRange, _ r: CFRange,
+                 _ original: String, _ replacement: String, _ layout: String, _ target: TISInputSource,
+                 undoing: Bool, idle: () -> Bool, current: () -> String, switchTo: (TISInputSource) -> Void) {
+        let early = replacement.last?.isWhitespace == false
+        let finalEnd = r.location + replacement.utf16.count
+        let resultRange = CFRange(location:r.location,length:replacement.utf16.count)
+        let generation = revision
+        func verified() -> Bool {
+            guard let caret = selection(e), caret.length == 0, caret.location == finalEnd,
+                  let value = readRange(e,resultRange) else { return false }
+            return sameWord(value,replacement)
+        }
+        func remember() {
+            if undoing {
+                if early { self.skippedWord = (e,r.location) }
+            } else {
+                self.armUndo(Correction(field:e,pid:pid,start:r.location,original:original,
+                                        replacement:replacement,from:layout,to:layoutID(target)))
+            }
+        }
         guard idle(), AXUIElementSetAttributeValue(e,"AXSelectedTextRange" as CFString,rangeValue(r)) == .success
               else { report("cannot select"); return }
         func unchanged() -> Bool {
@@ -325,9 +390,9 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         if !useInput && writable(e,"AXSelectedText") {
             let status = AXUIElementSetAttributeValue(e,"AXSelectedText" as CFString,replacement as CFString)
             for attempt in 0...5 {
-                if let value = readRange(e,r), sameWord(value,replacement) {
+                if verified() {
                     report("replaced")
-                    if let endFocus = focused(pid), CFEqual(endFocus,e), current() == layout, idle() {switchTo(target)}
+                    if let endFocus = focused(pid), CFEqual(endFocus,e), current() == layout, idle() {remember(); switchTo(target)}
                     return
                 }
                 guard status == .success, attempt < 5, idle() else { break }
@@ -343,11 +408,11 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         report("alternate insertion")
         DispatchQueue.main.asyncAfter(deadline:.now() + (early ? 0.015 : 0.04)) { [weak self] in
             guard let self, self.monitor != nil, let active = focused(pid), CFEqual(active,e),
-                  currentLayout() == layout, let value = readRange(e,r), sameWord(value,replacement),
-                  let caret = selection(e), caret.location == pos.location, caret.length == 0,
+                  currentLayout() == layout, self.revision == generation, verified(),
                   CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:.keyDown) >= (early ? 0.010 : 0.03)
                   else { self?.report("alternate unconfirmed"); return }
             self.report("alternate verified")
+            remember()
             _ = TISSelectInputSource(target)
         }
     }

@@ -14,4 +14,4 @@ codesign --force -s - "$stage/Flip.app"
 codesign --verify --strict "$stage/Flip.app"
 cp README.md "$stage/"
 ditto -c -k --norsrc "$stage" "$stage.zip"
-mv "$stage.zip" dist/Flip-1.2-beta.zip
+mv "$stage.zip" dist/Flip-1.2.zip

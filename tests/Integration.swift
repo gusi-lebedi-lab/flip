@@ -113,6 +113,76 @@ func runIntegration() -> Never {
         view.setSelectedRange(NSRange(location:0,length:0))
         precondition(!matchesSelection(field,span,"ghbdtn "))
         count += 4
+        func roundTrip(_ before:String, _ after:String, _ source:String, _ dest:String, early:Bool) {
+            flip.clearEditState()
+            check(before,after,source,dest,early:early)
+            guard let edit = flip.undo else { fatalError("Missing undo") }
+            flip.undo = nil
+            view.deleteBackward(nil)
+            var switched:String?
+            flip.revertCorrection(edit,getpid(),dest,idle:{true},current:{dest},switchTo:{switched = layoutID($0)})
+            precondition(view.string == before && switched == source && flip.undo == nil)
+            precondition(view.selectedRange() == NSRange(location:before.utf16.count,length:0))
+            count += 1
+        }
+        roundTrip("ghb","при",abc,target,early:true)
+        check("ghbd","ghbd",abc,early:true)
+        check("ghbdtn ","ghbdtn ",abc)
+        check("ghbdtn ","привет ",abc,target)
+        roundTrip("🙂 Ghbd","🙂 Прив",abc,target,early:true)
+        roundTrip("рудд","hell",target,abc,early:true)
+        roundTrip("ghbdtn ","привет ",abc,target,early:false)
+        roundTrip("руддщ\u{00a0}","hello\u{00a0}",target,abc,early:false)
+        for scenario in 0..<8 {
+            flip.clearEditState()
+            check("ghb","при",abc,target,early:true)
+            var edit = flip.undo!
+            flip.undo = nil
+            view.deleteBackward(nil)
+            switch scenario {
+            case 0: edit.deadline = 0
+            case 1: view.string = "на"
+            case 2: view.setSelectedRange(NSRange(location:1,length:0))
+            case 3: view.setSelectedRange(NSRange(location:0,length:2))
+            case 4: view.string = "при"
+            default: break
+            }
+            let prior = view.string
+            flip.revertCorrection(edit,scenario == 5 ? -1 : getpid(),target,
+                idle:{scenario != 6},current:{scenario == 7 ? abc : target},
+                switchTo:{_ in fatalError("Unsafe undo")})
+            precondition(view.string == prior)
+            count += 1
+        }
+        flip.clearEditState()
+        // Model the next keystroke arriving at each checkpoint before a write.
+        for i in 0..<400 {
+            let input = i % 2 == 0 ? "ghb" : "ghbdtn "
+            check(input,input,abc,early:i % 2 == 0,cancelAt:(i / 2) % 4 + 1)
+        }
+        // Verify that a burst of key events invalidates older deferred work.
+        for i in 0..<500 {
+            let previous = flip.pending
+            flip.invalidatePending()
+            flip.schedule(getpid(),abc,ProcessInfo.processInfo.systemUptime,i % 2 == 0,nil)
+            precondition(flip.pending != nil && (i == 0 || previous?.isCancelled == true))
+            count += 1
+        }
+        flip.clearEditState()
+        precondition(flip.pending == nil && flip.undo == nil)
+        let samples = [
+            (abc,"hello world good morning test today tomorrow thanks please project software apple computer keyboard meeting message design team work home music search screen photo video happy weekend open close file read write friend coffee family people network window weather example another really just your about there would should could make time love great first useful simple version build system settings access service change word text language switch automatic download update application stable"),
+            (target,"привет здравствуйте спасибо пожалуйста работа сегодня завтра утро вечер хорошо пока время человек текст язык клавиатура окно сообщение программа пример конечно будет нужно можно почему когда здесь очень люблю хочу ещё тоже проект встреча поиск экран друзья семья музыка кофе погода открыть закрыть новая версия проверка этого слово просто сейчас русский английский служба настройки доступ замена система быстро писать буквы приложение скачать обновление")
+        ]
+        for (layout,words) in samples {
+            for word in words.split(separator:" ").map(String.init) {
+                for n in 3...4 where word.count >= n {
+                    let part = String(word.prefix(n))
+                    check(part,part,layout,early:true)
+                }
+                check(word+" ",word+" ",layout)
+            }
+        }
         let secret = NSSecureTextField(frame:view.bounds)
         w.contentView = secret
         w.makeFirstResponder(secret)
