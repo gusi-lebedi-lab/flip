@@ -1,0 +1,134 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Flip · Исправить раскладку</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:6vh 5vw;max-width:850px;background:#f7f6ef;color:#192923;font:17px/1.5 system-ui}header,section{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{font-weight:600;color:#276148}b{font-size:38px;letter-spacing:-2px}h1{font-size:clamp(34px,6vw,58px);letter-spacing:-.05em;line-height:1.04;margin:38px 0 22px}textarea{width:100%;border:1px solid #b1bdb5;padding:20px;border-radius:16px;font:22px/1.4 system-ui;resize:vertical;min-height:145px;margin:6px 0 12px}button,kbd{border:0;background:#dfebdf;color:#193e30;border-radius:10px;font:600 16px system-ui;padding:12px 16px;cursor:pointer}#go{background:#185338;color:white}kbd{padding:3px 6px;cursor:auto}li{margin:10px 0}ol{padding-left:24px}h2{margin-top:42px;letter-spacing:-.04em}small{color:#496758}summary{cursor:pointer;font-weight:600}
+</style>
+<style>
+button:disabled{opacity:.5;cursor:default}select{font:inherit;padding:5px;border-radius:8px}#status{display:block;margin:14px 0}textarea:focus{outline:2px solid #276148}section{justify-content:flex-start}
+</style>
+<header><b>Flip ↔</b> macOS · 1.1</header>
+<h1>Текст в другой раскладке?</h1>
+<p><label>ABC ↔ <select id="layout"><option value="mac">Русская</option><option value="pc">Русская — ПК</option></select></label></p>
+<label for="draft">Вставь текст целиком или выдели фрагмент для замены.</label>
+<textarea id="draft" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+<section><button id="go">Исправить раскладку</button><button id="undo" disabled>Отменить</button><button id="copy">Скопировать</button></section>
+<small id="status" role="status">Работает офлайн</small>
+<h2>Как установить на Mac</h2>
+<p>В этом архиве служба для раскладки <strong id="edition"></strong>. Переключатель выше действует только на странице. Для смены версии службы скачай другой архив из <a href="https://github.com/gusi-lebedi-lab/flip/tree/main/downloads">папки загрузок</a>.</p>
+<ol><li>В Finder нажми ⇧⌘G и открой <code>~/Library/Services</code>. Скопируй туда «Flip — исправить раскладку.workflow» из распакованного архива. При обновлении замени предыдущую версию. Можно также дважды нажать на службу в архиве после распаковки и подтвердить установку.</li>
+<li>В TextEdit набери <strong>Ghbdtn!</strong>, выдели и нажми <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>L</kbd> (Control + Option + Command + L). Получится «Привет!». Для отмены в редакторе используй ⌘Z, если он поддерживает отмену.</li>
+<li>Если сочетание не сработало, открой меню приложения → Службы → Flip — исправить раскладку. Назначить сочетание вручную можно в Системных настройках → Клавиатура → Сочетания клавиш → Службы → Текст. При необходимости перезапусти редактор.</li></ol>
+<p>Точнее всего работает с выделенным фрагментом в одной ошибочной раскладке. В смешанном тексте Flip исправляет только часть слов. Проверяй результат. Служба возвращает обычный текст, поэтому форматирование может измениться. Текущая раскладка клавиатуры остаётся прежней.</p>
+<details><summary>Приватность и удаление</summary><p>Обработка идёт на устройстве. Страница и служба не отправляют текст в сеть. Служба Automator не подписана Developer ID. Если macOS блокирует установку или приложение не поддерживает службы, используй эту страницу.</p><p>Чтобы удалить службу, открой в Finder папку ~/Library/Services и перенеси только «Flip — исправить раскладку.workflow» в Корзину.</p></details>
+<script>
+// Один исходник для Flip, Automator и автономной страницы.
+function flip(text, pc) {
+    const abc = "qwertyuiop[]asdfghjkl;'zxcvbnm,." +
+                'QWERTYUIOP{}ASDFGHJKL:"ZXCVBNM<>' +
+                '@#$%^&*' + '`~§±' + '\\|/?';
+    const rus = 'йцукенгшщзхъфывапролджэячсмитьбю' +
+                'ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ' +
+                (pc ? '"№;%:?*ёЁёЁ\\/.,' : '"№%:,.;][><ёЁ/?');
+    function convert(word, reverse) {
+        const from = reverse ? rus : abc;
+        const to = reverse ? abc : rus;
+        return word.replace(/./g, function(c) {
+            if (!reverse && /[‘’]/.test(c)) c = "'";
+            if (!reverse && /[“”]/.test(c)) c = '"';
+            if (reverse && pc && c === 'Ë') c = 'Ё';
+            const i = from.indexOf(c);
+            return i < 0 ? c : to[i];
+        });
+    }
+
+    // Не учитываем адреса, числа и пунктуацию при выборе направления.
+    function protectedToken(s) {
+        if (/(?:[a-z][a-z0-9+.-]{0,15}:\/\/|www\.|@[^\s@]+\.|^@[\wа-яё])/i.test(s)) return true;
+        // Адрес без протокола. Две части домена достаточно искать у последней точки.
+        if (/(?:^|[^a-zа-яё0-9-])[a-zа-яё0-9-]{1,63}\.(?:[a-z]{3,63}|ru|io|me|ai|co|by|us|su|tv|uk|de|kz|рф|xn--[a-z0-9-]+)(?:[^a-zа-яё0-9-]|$)/i.test(s)) return true;
+        return !/[a-zа-яёË]/i.test(s) && !/[‘’“”]/.test(s);
+    }
+    const parts = text.split(/(\s+)/);
+    let en = false, ru = false;
+    const skip = parts.map(function(s) {
+        if (protectedToken(s)) return true;
+        if (/[a-z‘’“”]/i.test(s)) en = true;
+        if (/[а-яёË]/i.test(s)) ru = true;
+        return false;
+    });
+    if (!en && !ru) return text;
+
+    // В смешанном тексте меняем только слова с признаками ошибочной раскладки.
+    function plausibleFix(word, candidate, reverse) {
+        const clean = candidate.toLowerCase().replace(/^[^a-zа-яё]+|[^a-zа-яё]+$/g, '');
+        if (/^(привет|мир|как|дела|спасибо|пока|тест|хорошо|всем|тебя|давай|сегодня|завтра|вечером|письмо|текст|встреча|встречаемся|это|проверка|добрый|день|утро|hello|world|how|are|you|test|thanks|thank|good|morning|hi|meeting|today|tomorrow)$/.test(clean)) return true;
+        if (clean.length < 4 || /^[A-ZА-ЯЁ]+$/.test(word)) return false;
+        return reverse
+            ? /[бвгджзйклмнпрстфхцчшщьъ]{5}/i.test(word) && /[aeiouy]/i.test(clean)
+            : /[bcdfghjklmnpqrstvwxz]{5}/i.test(word) && /[аеёиоуыэюя]/i.test(clean);
+    }
+    return parts.map(function(s, i) {
+        if (skip[i]) return s;
+        const reverse = /[а-яёË]/i.test(s);
+        if (reverse && /[a-z]/i.test(s)) return s;
+        return s.replace(/\d+(?:[.,:/-]\d+)*%?|\.{3,}|[^\d]+/g, function(chunk) {
+            if (/^\d/.test(chunk)) return chunk;
+            return chunk.split(/(\.{3,})/).map(function(word) {
+                if (!/[a-zа-яёË‘’“”]/i.test(word)) return word;
+                // Сохраняем обычную запятую после узнаваемого слова.
+                if (!reverse && /,$/.test(word)) {
+                    const stem = word.slice(0, -1);
+                    const fixed = convert(stem, false);
+                    if (plausibleFix(stem, fixed, false)) return fixed + ',';
+                }
+                const candidate = convert(word, reverse);
+                return en && ru && !plausibleFix(word, candidate, reverse) ? word : candidate;
+            }).join('');
+        });
+    }).join('');
+}
+
+const field = document.querySelector('#draft');
+const layout = document.querySelector('#layout');
+const msg = document.querySelector('#status');
+const undo = document.querySelector('#undo');
+layout.value = false ? 'pc' : 'mac';
+document.querySelector('#edition').textContent = layout.selectedOptions[0].textContent;
+field.value = false ? 'Ghbdtn? vbh!' : 'Ghbdtn^ vbh!';
+let previous = null;
+document.querySelector('#go').onclick = function() {
+    const start = field.selectionStart, end = field.selectionEnd;
+    const a = start === end ? 0 : start, b = start === end ? field.value.length : end;
+    const before = field.value.slice(a, b);
+    const after = flip(before, layout.value === 'pc');
+    if (before === after) {
+        msg.textContent = 'Без изменений. Попробуй выделить только ошибочное слово.';
+        return;
+    }
+    previous = {value: field.value, start, end};
+    field.setRangeText(after, a, b, 'select');
+    undo.disabled = false;
+    msg.textContent = 'Готово';
+};
+undo.onclick = function() {
+    if (!previous) return;
+    field.value = previous.value;
+    field.setSelectionRange(previous.start, previous.end);
+    previous = null;
+    undo.disabled = true;
+    msg.textContent = 'Замена отменена';
+};
+field.oninput = function() {
+    previous = null;
+    undo.disabled = true;
+    msg.textContent = 'Работает офлайн';
+};
+document.querySelector('#copy').onclick = async function() {
+    try {
+        await navigator.clipboard.writeText(field.value);
+        msg.textContent = 'Скопировано';
+    } catch {
+        field.select();
+        msg.textContent = 'Нажми ⌘C, чтобы скопировать';
+    }
+};
+</script></html>
