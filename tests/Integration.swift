@@ -27,13 +27,13 @@ func runIntegration() -> Never {
         let target = findLayout(ru) != nil ? ru : win
         var count = 0
         func check(_ input:String, _ expected:String, _ layout:String, _ next:String? = nil,
-                   early:Bool = false, range:NSRange? = nil, cancelAt:Int = 0, changed:Bool = false) {
+                   early:Bool = false, newline:Bool = false, range:NSRange? = nil, cancelAt:Int = 0, changed:Bool = false) {
             view.string = input
             let cursor = range ?? NSRange(location:input.utf16.count,length:0)
             view.setSelectedRange(cursor)
             var switched:String?
             var checks = 0
-            flip.correctLastWord(getpid(),layout,early:early,idle:{
+            flip.correctLastWord(getpid(),layout,early:early,newline:newline,idle:{
                 checks += 1
                 return checks != cancelAt
             },current:{ changed ? "other" : layout },switchTo:{switched = layoutID($0)})
@@ -56,7 +56,23 @@ func runIntegration() -> Never {
         check("Привет ghb","Привет при",abc,target,early:true)
         check("Привет ghbd","Привет прив",abc,target,early:true)
         check("ghbxx","ghbxx",abc,early:true)
-        check("ghbdtn","ghbdtn",abc,early:true)
+        for (input,expected) in [("ghbdtn","привет"),("ye xnj","ну что"),("rfr ltkf","как дела"),("z [jxe","я хочу"),("ye что","ну что")] {
+            check(input,expected,abc,target,early:true)
+            check(input+" ",expected+" ",abc,target)
+            check(input+"\n",expected+"\n",abc,target,newline:true)
+            check("текст\n"+input+"\n","текст\n"+expected+"\n",abc,target,newline:true)
+            check(input,input,abc,newline:true)
+        }
+        check("ye что","ну что",target,target,early:true)
+        check("z [jx","я хоч",abc,target,early:true)
+        check("rfr ","как ",abc,target)
+        check("ye ","ye ",abc)
+        check("z ","z ",abc)
+        check("ye olde ","ye olde ",abc)
+        check("test [abc] ","test [abc] ",abc)
+        check("rfr\nltkf ","rfr\nдела ",abc,target)
+        check("ghbdtn \n","привет \n",abc,target,newline:true)
+        check("ghbdtn\n","ghbdtn\n",abc,newline:true,cancelAt:2)
         check("ghb","ghb",abc,early:true,cancelAt:2)
         check("ghbd","ghbd",abc,early:true,changed:true)
         check("ghbd","ghbd",abc,early:true,range:NSRange(location:3,length:0))
@@ -90,7 +106,7 @@ func runIntegration() -> Never {
         check("Ghbdtn abc","Ghbdtn abc", abc, range:NSRange(location:7,length:0))
         check("Ghbdtn ","Ghbdtn ", target)
         check("Ghbdtn ","Ghbdtn ", "unknown")
-        for s in ["hello ", "Привет ", "GHBDTN ", "Ghbdtn  ", "Ghbdtn", "Ghbdtn! ", "ghbdtn@abc.com ", "12:30 ", "GitHub ", "rfr "] {
+        for s in ["hello ", "Привет ", "GHBDTN ", "Ghbdtn  ", "Ghbdtn", "Ghbdtn! ", "ghbdtn@abc.com ", "12:30 ", "GitHub "] {
             check(s,s,abc)
         }
         view.string = "Ghbdtn Ghbdtn "

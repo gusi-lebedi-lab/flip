@@ -124,7 +124,7 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     private func makePanel() {
         window = NSWindow(contentRect: NSRect(x:0,y:0,width:440,height:270), styleMask:[.titled,.closable,.miniaturizable], backing:.buffered,defer:false)
-        window.title = "Flip  ·  1.2.3"
+        window.title = "Flip  ·  1.2.4"
         window.isReleasedWhenClosed = false
         let view = window.contentView!
         func label(_ text:String, _ y:CGFloat, heading:Bool = false) -> NSTextField {
@@ -215,8 +215,8 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     @objc func help(){
         let a = NSAlert()
-        a.messageText = "Flip 1.2.3"
-        a.informativeText = "Flip проверяет 3–4 первые буквы слова в конце поля и переключает раскладку при уверенной замене. Если начало неоднозначно, повторяет проверку по пробелу. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. Нажми ⇧⌘Z или выбери «Отменить автозамену» в меню Flip, чтобы вернуть текст и раскладку. Последняя замена хранится в памяти до 15 секунд. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
+        a.messageText = "Flip 1.2.4"
+        a.informativeText = "Flip проверяет слово в конце поля начиная с третьей буквы и переключает раскладку при уверенной замене. Если начало неоднозначно, повторяет проверку по пробелу. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. Нажми ⇧⌘Z или выбери «Отменить автозамену» в меню Flip, чтобы вернуть текст и раскладку. Последняя замена хранится в памяти до 15 секунд. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
         NSApp.activate(ignoringOtherApps:true)
         a.runModal()
     }
@@ -249,11 +249,12 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         let last = undo
         invalidatePending()
         // Filter by physical key only. Never accumulate keystrokes or text.
-        let early = e.keyCode != 49
+        let newline = e.keyCode == 36 || e.keyCode == 76
+        let early = e.keyCode != 49 && !newline
         guard e.type == .keyDown, !e.isARepeat,
               !early || (0...9).contains(e.keyCode) || (11...17).contains(e.keyCode) ||
               (30...35).contains(e.keyCode) || (37...47).contains(e.keyCode) || e.keyCode == 50,
-              flags.isEmpty,
+              flags.isEmpty || (newline && flags == [.shift]),
               !IsSecureEventInputEnabled(),
               let app = NSWorkspace.shared.frontmostApplication,
               let id = app.bundleIdentifier?.lowercased(),
@@ -261,25 +262,25 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         let pid = app.processIdentifier
         let layout = currentLayout()
         let stamp = e.timestamp
-        if last?.pid != pid || last?.replacement.last?.isWhitespace == true { undo = nil }
-        schedule(pid,layout,stamp,early)
+        if newline || last?.pid != pid || last?.replacement.last?.isWhitespace == true { undo = nil }
+        schedule(pid,layout,stamp,early,newline:newline)
     }
     func invalidatePending() {
         revision &+= 1
         pending?.cancel()
         pending = nil
     }
-    func schedule(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool) {
+    func schedule(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool, newline: Bool = false) {
         let generation = revision
         let job = DispatchWorkItem { [weak self] in
             guard let self, self.revision == generation else {return}
             self.pending = nil
-            self.check(pid,layout,stamp,early)
+            self.check(pid,layout,stamp,early,newline:newline)
         }
         pending = job
         DispatchQueue.main.asyncAfter(deadline:.now() + (early ? 0.030 : 0.065),execute:job)
     }
-    func check(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool) {
+    func check(_ pid: pid_t, _ layout: String, _ stamp: TimeInterval, _ early: Bool, newline: Bool = false) {
         func stillIdle() -> Bool {
             let age = ProcessInfo.processInfo.systemUptime - stamp
             let last = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType:.keyDown)
@@ -293,18 +294,18 @@ final class FlipApp: NSObject, NSApplicationDelegate {
                       switchTo:{ _ = TISSelectInputSource($0) }) {return}
             undo = nil
         }
-        correctLastWord(pid, layout, early:early, idle: stillIdle, current: currentLayout) { target in
+        correctLastWord(pid, layout, early:early, newline:newline, idle: stillIdle, current: currentLayout) { target in
             _ = TISSelectInputSource(target)
         }
     }
 
     // Recheck the field, caret and input source after spell checking.
-    func correctLastWord(_ pid: pid_t, _ layout: String, early: Bool = false, idle: () -> Bool,
+    func correctLastWord(_ pid: pid_t, _ layout: String, early: Bool = false, newline: Bool = false, idle: () -> Bool,
                          current: () -> String, switchTo: (TISInputSource) -> Void) {
         let abc = "com.apple.keylayout.ABC", ru = "com.apple.keylayout.Russian", win = "com.apple.keylayout.RussianWin"
         guard idle(), [abc,ru,win].contains(layout) else { report("layout or timing"); return }
         guard let e = focused(pid) else { report("no editable focus"); return }
-        guard let pos = selection(e), pos.length == 0, pos.location >= (early ? 3 : 5),
+        guard let pos = selection(e), pos.length == 0, pos.location >= (early ? 3 : 4),
               pos.location < Int.max - 44 else { report("caret unavailable or too short"); return }
         func sameEnd() -> Bool {
             guard let count = attribute(e,"AXNumberOfCharacters") as? Int else {
@@ -314,28 +315,37 @@ final class FlipApp: NSObject, NSApplicationDelegate {
             return count == pos.location
         }
         guard sameEnd() else { report("not at end"); return }
-        let n = min(pos.location,early ? 5 : 44)
+        let n = min(pos.location,early ? 13 : 44)
         let tail = CFRange(location:pos.location-n,length:n)
         guard let text = readRange(e,tail) else { report("range unavailable"); return }
-        let pair = !early && layout == abc ? detector.shortPhrase(text,truncated:pos.location>n) : nil
-        guard let word = pair?.0 ?? tailWord(text,truncated:pos.location>n,early:early) else {report("no word boundary"); return}
-        let start = pos.location - word.utf16.count - (early ? 0 : 1)
+        let lineBreak = newline && text.last == "\n"
+        guard !newline || lineBreak else {return}
+        let body = String(text.dropLast(lineBreak ? 1 : 0))
+        let typing = early || (lineBreak && body.last?.isWhitespace == false)
+        guard typing || body.last == " " || body.last == "\u{00a0}" else {return}
+        let pc = layout == win || (layout == abc && findLayout(ru) == nil)
+        let pair = detector.shortPhrase(body,truncated:pos.location>n,early:typing,pc:pc)
+        guard let word = pair?.0 ?? tailWord(body,truncated:pos.location>n,early:typing) else {return}
+        let start = pos.location - word.utf16.count - (typing ? 0 : 1) - (lineBreak ? 1 : 0)
         if let skip = skippedWord {
             let same = CFEqual(e,skip.field) && skip.start == start
             if !same || !early { skippedWord = nil }
             if same { return }
         }
-        guard (word.first?.isASCII == true) == (layout == abc) else { report("alphabet mismatch"); return }
-        guard let target = layout == abc ? (findLayout(ru) ?? findLayout(win)) : findLayout(abc),
-              let result = pair?.1 ?? detector.correction(word,pc:layout == win || layoutID(target) == win,early:early)
+        let mixed = pair != nil && word.last?.isASCII == false
+        guard mixed || (word.first?.isASCII == true) == (layout == abc) else {return}
+        let destination = mixed && layout != abc ? findLayout(layout) :
+            (layout == abc ? (findLayout(ru) ?? findLayout(win)) : findLayout(abc))
+        guard let target = destination,
+              let result = pair?.1 ?? detector.correction(word,pc:pc,early:typing || word.count == 3)
               else { report("dictionary skipped"); return }
         guard current() == layout, let active = focused(pid),CFEqual(active,e),
               let caret = selection(e), caret.location == pos.location, caret.length == 0,
               readRange(e,tail) == text, sameEnd() else { report("field changed"); return }
-        let separator = early ? "" : String(text.suffix(1))
+        let separator = typing ? "" : String(body.suffix(1))
         let original = word + separator
         let replacement = result + separator
-        let r = CFRange(location:pos.location-original.utf16.count,length:original.utf16.count)
+        let r = CFRange(location:start,length:original.utf16.count)
         replace(e,pid,pos,r,original,replacement,layout,target,undoing:false,
                 idle:idle,current:current,switchTo:switchTo)
     }
@@ -347,12 +357,22 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         let finalEnd = r.location + replacement.utf16.count
         let resultRange = CFRange(location:r.location,length:replacement.utf16.count)
         let generation = revision
+        // Never send Return or include a line break in synthetic input.
+        let beforeBreak = r.location + r.length + 1 == pos.location
+        func restoreLineCaret() {
+            guard beforeBreak, let active = focused(pid), CFEqual(active,e),
+                  let now = selection(e), now.length == 0, now.location == finalEnd,
+                  readRange(e,resultRange) == replacement,
+                  readRange(e,CFRange(location:finalEnd,length:1)) == "\n" else {return}
+            _ = AXUIElementSetAttributeValue(e,"AXSelectedTextRange" as CFString,rangeValue(pos))
+        }
         func verified() -> Bool {
             guard let caret = selection(e), caret.length == 0, caret.location == finalEnd,
                   let value = readRange(e,resultRange) else { return false }
             return sameWord(value,replacement)
         }
         func remember() {
+            if beforeBreak {return}
             if undoing {
                 if early { self.skippedWord = (e,r.location) }
             } else if let continued = continuation {
@@ -403,6 +423,7 @@ final class FlipApp: NSObject, NSApplicationDelegate {
             let status = AXUIElementSetAttributeValue(e,"AXSelectedText" as CFString,replacement as CFString)
             for attempt in 0...5 {
                 if verified() {
+                    restoreLineCaret()
                     report("replaced")
                     if let endFocus = focused(pid), CFEqual(endFocus,e), current() == layout {remember(); switchTo(target)}
                     return
@@ -417,6 +438,12 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         guard insertReplacement(replacement,pid:pid,verified:{
                   current() == layout && unchanged() && idle()
               }) else {restore(); report("replacement unconfirmed"); return}
+        if beforeBreak {
+            for _ in 0..<8 {
+                if verified() {restoreLineCaret(); break}
+                Thread.sleep(forTimeInterval:0.004)
+            }
+        }
         // A new keystroke must not cancel the layout change after insertion.
         // Set the source in the same event turn, then verify the replaced span.
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, current() == layout else {return}
