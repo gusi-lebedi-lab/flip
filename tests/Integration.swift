@@ -140,6 +140,24 @@ func runIntegration() -> Never {
             precondition(view.selectedRange() == NSRange(location:before.utf16.count,length:0))
             count += 1
         }
+        precondition(ShortPairs.entries.count == 100)
+        for (keys, phrase) in ShortPairs.entries.sorted(by:{$0.key < $1.key}) {
+            roundTrip(keys+" ",phrase+" ",abc,target,early:false)
+            check("тест "+keys,"тест "+keys,abc,early:true)
+            check("тест "+keys+"\n","тест "+phrase+"\n",abc,target,newline:true)
+            precondition(flip.detector.shortPhrase(keys+" ",truncated:false,early:false,pc:true)?.1 == phrase)
+        }
+        check("Z yt ","Я не ",abc,target)
+        check("z\u{00a0}yt\u{00a0}","я\u{00a0}не\u{00a0}",abc,target)
+        roundTrip("’nj yt ","это не ",abc,target,early:false)
+        for sample in ["Z YT ","z  yt ","z\nyt ","z\tyt ","az yt ","z yt! ","z yt.com ","z yt/ ","z ","yt ","as is ","vs yt "] {
+            check(sample,sample,abc)
+        }
+        check("z yt ","z yt ",target)
+        check("z yt ","z yt ",abc,cancelAt:2)
+        check("z yt ","z yt ",abc,changed:true)
+        check("z yt x","z yt x",abc,range:NSRange(location:5,length:0))
+        precondition(ShortPairs.match("z yt"[...],truncated:true) == nil)
         roundTrip("jq f ","ой а ",abc,target,early:false)
         check("Jq f ","Ой а ",abc,target)
         check("тест jq f ","тест ой а ",abc,target)

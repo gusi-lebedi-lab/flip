@@ -1,0 +1,125 @@
+import Foundation
+
+// Exact two-token matches selected from the frequency study. No runtime files.
+enum ShortPairs {
+    static let entries: [String:String] = [
+        "z yt": "я не",
+        "e dfc": "у вас",
+        "e yfc": "у нас",
+        "'nj yt": "это не",
+        "ds yt": "вы не",
+        "xnj 'nj": "что это",
+        "z ,s": "я бы",
+        "c ybv": "с ним",
+        "vyt yt": "мне не",
+        "b yt": "и не",
+        "yt nfr": "не так",
+        "c ytq": "с ней",
+        "z ,sk": "я был",
+        "jyf yt": "она не",
+        "z e;t": "я уже",
+        "yt vju": "не мог",
+        "jy ,sk": "он был",
+        "xnj jyf": "что она",
+        "nfr b": "так и",
+        "jyb yt": "они не",
+        "dfv yt": "вам не",
+        ",s yt": "бы не",
+        "yt d": "не в",
+        "e;t yt": "уже не",
+        "vju ,s": "мог бы",
+        "yf 'nj": "на это",
+        "ns vyt": "ты мне",
+        "xnj vyt": "что мне",
+        ",sk d": "был в",
+        "z tuj": "я его",
+        "z dfv": "я вам",
+        "e yb[": "у них",
+        "rfr 'nj": "как это",
+        "z dfc": "я вас",
+        "yj yt": "но не",
+        "tuj yt": "его не",
+        "vyt 'nj": "мне это",
+        "f yt": "а не",
+        ",s ns": "бы ты",
+        "rj vyt": "ко мне",
+        "lj cb[": "до сих",
+        "cb[ gjh": "сих пор",
+        "yt ,sk": "не был",
+        "xnj jyb": "что они",
+        ",s z": "бы я",
+        "yj z": "но я",
+        "z nfr": "я так",
+        "z 'nj": "я это",
+        "bkb ytn": "или нет",
+        "ds vyt": "вы мне",
+        "xnj ,s": "что бы",
+        "ns 'nj": "ты это",
+        "dfc yt": "вас не",
+        "'nj ,sk": "это был",
+        "tve yt": "ему не",
+        ",s ds": "бы вы",
+        "'nj z": "это я",
+        "c rtv": "с кем",
+        "yfv yt": "нам не",
+        "xnj tve": "что ему",
+        "ns e;t": "ты уже",
+        "f ns": "а ты",
+        "z yf": "я на",
+        "'nj d": "это в",
+        "lfq vyt": "дай мне",
+        "ns ,sk": "ты был",
+        "nj ;t": "то же",
+        "ns tuj": "ты его",
+        "d 'nj": "в это",
+        "tuj d": "его в",
+        "pf xnj": "за что",
+        "pf 'nj": "за это",
+        "nfr xnj": "так что",
+        "ds c": "вы с",
+        "ns ,s": "ты бы",
+        "xnj dfv": "что вам",
+        "z hfl": "я рад",
+        "ns ;t": "ты же",
+        "ds 'nj": "вы это",
+        "nfr yt": "так не",
+        "nt[ gjh": "тех пор",
+        "yfc yt": "нас не",
+        "'nj ns": "это ты",
+        "z ;t": "я же",
+        "z b[": "я их",
+        "'nj e;t": "это уже",
+        "nfr ;t": "так же",
+        "'nj lkz": "это для",
+        "tq yt": "ей не",
+        "z vju": "я мог",
+        "nfr kb": "так ли",
+        "c nt[": "с тех",
+        "xtv z": "чем я",
+        "b[ yt": "их не",
+        "vyt d": "мне в",
+        "rfr ,s": "как бы",
+        "xnj tuj": "что его",
+        "bp yb[": "из них",
+        ",s 'nj": "бы это",
+        "z tve": "я ему",
+    ]
+
+    static func match(_ body: Substring, truncated: Bool) -> (String,String)? {
+        let words = body.split(omittingEmptySubsequences:false,whereSeparator:{$0.isWhitespace})
+        guard words.count >= 2, !truncated || words.count > 2 else {return nil}
+        let a = words[words.count-2], b = words[words.count-1]
+        guard (1...3).contains(a.count), (1...3).contains(b.count) else {return nil}
+        let input = String(body.suffix(a.count+1+b.count))
+        let gap = input[input.index(input.startIndex,offsetBy:a.count)]
+        guard gap == " " || gap == "\u{00a0}" else {return nil}
+        let key = (String(a)+" "+String(b))
+            .replacingOccurrences(of:"‘",with:"'").replacingOccurrences(of:"’",with:"'")
+        let capital = key.first?.isUppercase == true
+        guard key.dropFirst() == key.dropFirst().lowercased(),
+              var output = entries[key.lowercased()] else {return nil}
+        if capital {output = output.prefix(1).uppercased() + output.dropFirst()}
+        if gap != " " {output = output.replacingOccurrences(of:" ",with:String(gap))}
+        return (input,output)
+    }
+}

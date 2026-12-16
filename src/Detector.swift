@@ -62,6 +62,7 @@ extension Detector {
     // Use the previous short token only with strong evidence from its neighbour.
     func shortPhrase(_ text:String, truncated:Bool, early:Bool, pc:Bool) -> (String,String)? {
         let body = text.dropLast(early ? 0 : 1)
+        if !early, let pair = ShortPairs.match(body,truncated:truncated) {return pair}
         let words = body.split(omittingEmptySubsequences:false,whereSeparator:{$0.isWhitespace})
         guard words.count >= 2, !truncated || words.count > 2 else {return nil}
         let left = String(words[words.count-2]), right = String(words.last!)

@@ -2,13 +2,17 @@
 
 Исправляет текст, набранный в другой раскладке на Mac. Выдели `Ghbdtn!` и нажми **⌃⌥⌘L** (Control + Option + Command + L). Получится «Привет!». В обратную сторону `Руддщ!` превратится в «Hello!».
 
-**[Скачать Flip 1.2.4 для Mac](https://raw.githubusercontent.com/gusi-lebedi-lab/flip/main/downloads/Flip-1.2.zip)**
+**[Скачать Flip 1.3 для Mac](https://raw.githubusercontent.com/gusi-lebedi-lab/flip/main/downloads/Flip-1.3.zip)**
 
 **Служба 1.1** · [Русская](https://raw.githubusercontent.com/gusi-lebedi-lab/flip/main/downloads/Flip-1.1.zip) · [Русская — ПК](https://raw.githubusercontent.com/gusi-lebedi-lab/flip/main/downloads/Flip-1.1-PC.zip)
 
 **Без установки** · [Открой Flip.html](https://github.com/gusi-lebedi-lab/flip/blob/main/downloads/Flip.html), нажми Download raw file и открой скачанный файл в браузере.
 
-## Flip 1.2.4 · сборка 1218
+## Flip 1.3 · сборка 1300
+
+**100 коротких сочетаний.** Выбери ABC и набери `z yt` с пробелом в конце. Получится «я не». Словарь также распознаёт `e yfc` («у нас»), `z ,s` («я бы») и `z ;t` («я же»). Отдельно стоящие `z` и `yt` остаются без изменений.
+
+Список сочетаний (`src/ShortPairs.swift`) встроен в приложение. Для отбора использованы частоты пар из [Tatoeba](https://tatoeba.org/en/downloads) и [Национального корпуса русского языка](https://ruscorpora.ru/page/corpora-freq/). Проверка выполняется на Mac без сетевых запросов.
 
 **Отмена автозамены.** Нажми **⇧⌘Z** (Shift + Command + Z) в течение 15 секунд. Например, если Flip превратил `ghb` в «при», а затем появилось «вет», сочетание вернёт `ghbdtn` и ABC. Команда действует в конце того же слова или сразу после пробела. Пока отмена доступна, ⇧⌘Z временно заменяет команду «Повторить». В меню ⇄ также есть пункт «Отменить автозамену». В другом поле или после начала следующего слова отмена недоступна.
 
@@ -40,7 +44,7 @@
 
 ## Сборка и тесты
 
-На Mac с Apple Silicon и SDK macOS 26 установи инструменты разработчика Apple. В корне репозитория запусти `bash build.sh`. Архив появится в `dist/Flip-1.2.zip`.
+На Mac с Apple Silicon и SDK macOS 26 установи инструменты разработчика Apple. В корне репозитория запусти `bash build.sh`. Архив появится в `dist/Flip-1.3.zip`.
 
 - `bash tests/run.sh` проверяет конвертер, словари и замену в изолированном поле AppKit. Нужны Node.js, активный графический сеанс, включённые ABC и русская раскладка. На время теста оставь фокус тестовому окну.
 - `swift tests/Service.swift` проверяет зарегистрированную службу установленного приложения через отдельный буфер обмена.

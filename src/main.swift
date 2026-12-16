@@ -124,7 +124,7 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     private func makePanel() {
         window = NSWindow(contentRect: NSRect(x:0,y:0,width:440,height:270), styleMask:[.titled,.closable,.miniaturizable], backing:.buffered,defer:false)
-        window.title = "Flip  ·  1.2.4"
+        window.title = "Flip  ·  1.3"
         window.isReleasedWhenClosed = false
         let view = window.contentView!
         func label(_ text:String, _ y:CGFloat, heading:Bool = false) -> NSTextField {
@@ -215,8 +215,8 @@ final class FlipApp: NSObject, NSApplicationDelegate {
     }
     @objc func help(){
         let a = NSAlert()
-        a.messageText = "Flip 1.2.4"
-        a.informativeText = "Flip проверяет слово в конце поля начиная с третьей буквы и переключает раскладку при уверенной замене. Если начало неоднозначно, повторяет проверку по пробелу. Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. Нажми ⇧⌘Z или выбери «Отменить автозамену» в меню Flip, чтобы вернуть текст и раскладку. Последняя замена хранится в памяти до 15 секунд. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
+        a.messageText = "Flip 1.3"
+        a.informativeText = "Flip проверяет слово в конце поля начиная с третьей буквы и переключает раскладку при уверенной замене. После пробела Flip также проверяет 100 коротких пар. Например, «z yt» превращается в «я не». Проверка работает в совместимых текстовых полях macOS. Нужен доступ «Универсальный доступ». При выключении наблюдение за клавишами прекращается. Нажми ⇧⌘Z или выбери «Отменить автозамену» в меню Flip, чтобы вернуть текст и раскладку. Последняя замена хранится в памяти до 15 секунд. Вручную — выдели текст и нажми ⌃⌥⌘L. Автоисправление можно оставить выключенным."
         NSApp.activate(ignoringOtherApps:true)
         a.runModal()
     }
@@ -324,7 +324,10 @@ final class FlipApp: NSObject, NSApplicationDelegate {
         let typing = early || (lineBreak && body.last?.isWhitespace == false)
         guard typing || body.last == " " || body.last == "\u{00a0}" else {return}
         let pc = layout == win || (layout == abc && findLayout(ru) == nil)
-        let pair = detector.shortPhrase(body,truncated:pos.location>n,early:typing,pc:pc)
+        // An early single-word correction could leave the first word in ABC.
+        let exact = typing && layout == abc ? ShortPairs.match(body[...],truncated:pos.location>n) : nil
+        if early && exact != nil {return}
+        let pair = exact ?? detector.shortPhrase(body,truncated:pos.location>n,early:typing,pc:pc)
         guard let word = pair?.0 ?? tailWord(body,truncated:pos.location>n,early:typing) else {return}
         let start = pos.location - word.utf16.count - (typing ? 0 : 1) - (lineBreak ? 1 : 0)
         if let skip = skippedWord {
@@ -333,7 +336,7 @@ final class FlipApp: NSObject, NSApplicationDelegate {
             if same { return }
         }
         let mixed = pair != nil && word.last?.isASCII == false
-        guard mixed || (word.first?.isASCII == true) == (layout == abc) else {return}
+        guard mixed || (pair != nil || word.first?.isASCII == true) == (layout == abc) else {return}
         let destination = mixed && layout != abc ? findLayout(layout) :
             (layout == abc ? (findLayout(ru) ?? findLayout(win)) : findLayout(abc))
         guard let target = destination,
