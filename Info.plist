@@ -6,6 +6,8 @@
 	<string>Flip</string>
 	<key>CFBundleExecutable</key>
 	<string>Flip</string>
+	<key>CFBundleIconFile</key>
+	<string>Flip.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.gusi-lebedi-lab.flip</string>
 	<key>CFBundleName</key>
@@ -15,7 +17,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1207</string>
+	<string>1208</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>LSUIElement</key>

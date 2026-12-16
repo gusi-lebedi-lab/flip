@@ -6,7 +6,7 @@ stage=$(mktemp -d "$PWD/dist/build.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Flip.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources"
-cp Flip.js "$app/Resources/"
+cp Flip.js Flip.icns "$app/Resources/"
 cp Info.plist "$app/"
 plutil -lint "$app/Info.plist"
 swiftc -O -target arm64-apple-macosx26.0 -module-name Flip src/*.swift -o "$app/MacOS/Flip"
