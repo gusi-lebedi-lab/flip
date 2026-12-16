@@ -1,4 +1,4 @@
-"""Build both offline distributions with the Python standard library."""
+"""Build both macOS Automator services with the Python standard library."""
 from pathlib import Path
 import plistlib, zipfile
 
@@ -19,10 +19,7 @@ function run(input, parameters) {
     return input.map(function(value) { return flip(String(value), %s); });
 }
 """ % mode
-    html = (templates / 'page.html').read_text(encoding='utf-8')
-    assert html.count('__FLIP__') == 1
-    html = html.replace('__FLIP__', src).replace('__PC__', mode)
-    files = {'Старт.html': html.encode(), 'Flip.js': src.encode()}
+    files = {'Flip.js': src.encode()}
     base = 'Flip — исправить раскладку.workflow/Contents/'
     files[base + 'Info.plist'] = (service / 'Info.plist').read_bytes()
     files[base + 'document.wflow'] = plistlib.dumps(doc)
@@ -31,5 +28,3 @@ function run(input, parameters) {
             entry = zipfile.ZipInfo(name + '/' + path)
             entry.external_attr = 0o100644 << 16
             archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
-    if not pc:
-        (out / 'Flip.html').write_bytes(html.encode())

@@ -1,4 +1,4 @@
-// Один исходник для Flip, Automator и автономной страницы.
+// Один исходник для Flip и служб Automator.
 function flip(text, pc) {
     const abc = "qwertyuiop[]asdfghjkl;'zxcvbnm,." +
                 'QWERTYUIOP{}ASDFGHJKL:"ZXCVBNM<>' +
